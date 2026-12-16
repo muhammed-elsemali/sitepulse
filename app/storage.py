@@ -117,6 +117,28 @@ class Storage:
         except sqlite3.IntegrityError:
             return False
 
+    def last_states(self) -> dict[int, dict]:
+        """For each site with checks: its latest check (status, status_code,
+        response_ms, checked_at) plus its total check and failure counts.
+        Used on startup so a restart does not show every site as "pending"."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT totals.site_id, totals.checks, totals.failures,
+                       latest.status, latest.status_code, latest.response_ms, latest.checked_at
+                FROM (
+                    SELECT site_id, COUNT(*) AS checks, SUM(status = 'down') AS failures
+                    FROM checks GROUP BY site_id
+                ) AS totals
+                JOIN checks AS latest ON latest.id = (
+                    SELECT id FROM checks
+                    WHERE site_id = totals.site_id
+                    ORDER BY checked_at DESC, id DESC LIMIT 1
+                )
+                """
+            ).fetchall()
+        return {row["site_id"]: dict(row) for row in rows}
+
     def delete_old_checks(self, days: int = RETENTION_DAYS) -> int:
         """Delete checks older than `days`. Returns how many were deleted."""
         cutoff = utc_iso(datetime.now(timezone.utc) - timedelta(days=days))

@@ -180,3 +180,26 @@ def test_api_status_overall():
 def test_api_status_with_no_sites():
     body = client.get("/api/status").json()
     assert body["overall"] == "operational" and body["sites"] == []
+
+
+# ------------------------------------------------------- restore on startup
+def test_last_status_is_restored_after_reload(storage):
+    first, second = add("A", "https://a.example"), add("B", "https://b.example")
+    record(storage, first, ["up", "down", "up", "slow"])      # last one is "slow"
+    # second site has no checks yet
+
+    main.sites.clear()                                       # like a restart
+    main.load_saved_sites()
+
+    restored = main.sites[first]
+    latest = storage.recent_checks(first)[-1]
+    assert restored.status == "slow"
+    assert restored.status_code == 200
+    assert restored.response_ms == latest["response_ms"]
+    assert restored.last_checked == latest["checked_at"]
+    assert (restored.checks, restored.failures) == (4, 1)
+    assert restored.uptime_percent == 75.0
+    assert main.sites[second].status == "pending"
+
+    assert client.get("/api/status").json()["overall"] == "degraded"
+    assert client.get("/sites").json()[0]["status"] == "slow"

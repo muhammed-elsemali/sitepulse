@@ -7,6 +7,8 @@ Endpoints:
   GET    /health       health of SitePulse itself
   GET    /metrics      Prometheus metrics
   GET    /api/status   current status, uptime and check history of every site
+  GET    /status       public status page (HTML)
+  GET    /static/...   CSS and JavaScript of the status page
 """
 
 import asyncio
@@ -16,8 +18,11 @@ import sqlite3
 import time
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field, field_validator
 
@@ -38,6 +43,7 @@ SLOW_THRESHOLD = float(os.getenv("SLOW_THRESHOLD_SECONDS", "1.0"))
 DEFAULT_SITES = os.getenv("DEFAULT_SITES", "")   # "name=url,name=url"
 DB_PATH = os.getenv("SITEPULSE_DB_PATH", "data/sitepulse.db")
 RETENTION_INTERVAL = 3600   # delete old checks once per hour
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 setup_logging(os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("sitepulse.api")
@@ -64,9 +70,21 @@ def add_site(name: str, url: str) -> Site:
 
 
 def load_saved_sites() -> None:
+    """Load the saved sites, with their last known status, so a restart
+    does not show every site as "pending" until the next check."""
+    last = storage.last_states()
     for row in storage.list_sites():
-        remember_site(Site(id=row["id"], name=row["name"], url=row["url"],
-                           created_at=row["created_at"]))
+        site = Site(id=row["id"], name=row["name"], url=row["url"],
+                    created_at=row["created_at"])
+        state = last.get(site.id)
+        if state:
+            site.status = state["status"]
+            site.status_code = state["status_code"]
+            site.response_ms = state["response_ms"]
+            site.last_checked = state["checked_at"]
+            site.checks = state["checks"]
+            site.failures = state["failures"]
+        remember_site(site)
     log.info(f"Loaded {len(sites)} saved sites", extra={"event": "sites_loaded"})
 
 
@@ -124,6 +142,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="SitePulse", version=APP_VERSION, lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 # ---------------------------------------------------------------------------
@@ -249,6 +268,11 @@ def api_status():
         else CHECK_INTERVAL,
         "sites": result,
     }
+
+
+@app.get("/status", include_in_schema=False)
+def status_page():
+    return FileResponse(STATIC_DIR / "status.html", media_type="text/html")
 
 
 def overall_status(current: list[Site]) -> str:

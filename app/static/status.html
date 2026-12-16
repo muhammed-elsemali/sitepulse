@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0b0b">
+  <meta name="description" content="Live status and uptime of the websites monitored by SitePulse.">
+  <title>Status · SitePulse</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230b0b0b'/%3E%3Cpath d='M3 12h4l2-5 4 10 2-5h6' fill='none' stroke='%230aac23' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/css/status.css">
+  <script src="/static/js/status.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container site-header__inner">
+      <a class="brand" href="/status" aria-label="SitePulse status">
+        <svg class="brand__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M3 12h4l2-5 4 10 2-5h6"/>
+        </svg>
+        <span class="brand__name">SitePulse</span>
+      </a>
+      <nav aria-label="Main">
+        <a class="nav-link" href="/">Home</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container">
+    <div id="offline" class="notice" role="status" hidden>
+      <span class="notice__dot" aria-hidden="true"></span>
+      Cannot reach SitePulse, retrying...
+    </div>
+
+    <section id="overall" class="overall" data-state="loading" aria-live="polite">
+      <span class="overall__icon" aria-hidden="true">
+        <svg class="icon icon--operational" viewBox="0 0 24 24" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+        <svg class="icon icon--degraded" viewBox="0 0 24 24" focusable="false"><path d="M12 7v6M12 17h.01"/></svg>
+        <svg class="icon icon--outage" viewBox="0 0 24 24" focusable="false"><path d="M7 7l10 10M17 7L7 17"/></svg>
+      </span>
+      <div class="overall__body">
+        <h1 id="overall-title" class="overall__title">Checking status…</h1>
+        <p class="overall__meta">
+          <span id="updated">Loading…</span>
+          <span class="overall__sep" aria-hidden="true">·</span>
+          <span id="interval">Checks every 10 seconds</span>
+        </p>
+      </div>
+    </section>
+
+    <section class="sites-section" aria-labelledby="sites-heading">
+      <h2 id="sites-heading" class="section-title">Monitored sites</h2>
+      <div id="sites" class="sites" aria-busy="true">
+        <div class="card card--skeleton" aria-hidden="true">
+          <div class="sk sk--title"></div><div class="sk sk--line"></div>
+          <div class="sk sk--stats"></div><div class="sk sk--bars"></div>
+        </div>
+        <div class="card card--skeleton" aria-hidden="true">
+          <div class="sk sk--title"></div><div class="sk sk--line"></div>
+          <div class="sk sk--stats"></div><div class="sk sk--bars"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container site-footer__inner">
+      <span>Powered by <strong>SitePulse</strong></span>
+      <span id="version" class="site-footer__version"></span>
+    </div>
+  </footer>
+
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+
+  <noscript>
+    <p class="container noscript">This page needs JavaScript. The raw data is at <a href="/api/status">/api/status</a>.</p>
+  </noscript>
+
+  <!-- One site card. Filled by status.js with textContent only. -->
+  <template id="site-template">
+    <article class="card site" data-status="pending">
+      <header class="site__head">
+        <div class="site__id">
+          <h3 class="site__name"></h3>
+          <a class="site__url" target="_blank" rel="noopener noreferrer"></a>
+        </div>
+        <div class="pill">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="pill__label"></span>
+        </div>
+      </header>
+
+      <dl class="stats">
+        <div class="stat"><dt>Response</dt><dd class="stat__value" data-field="response"></dd></div>
+        <div class="stat"><dt>24 hours</dt><dd class="stat__value" data-field="uptime_24h"></dd></div>
+        <div class="stat"><dt>7 days</dt><dd class="stat__value" data-field="uptime_7d"></dd></div>
+        <div class="stat"><dt>30 days</dt><dd class="stat__value" data-field="uptime_30d"></dd></div>
+      </dl>
+
+      <div class="history">
+        <div class="block-head">
+          <span class="block-head__title">Uptime, last 90 days</span>
+          <span class="block-head__meta" data-field="days-summary"></span>
+        </div>
+        <div class="bars" tabindex="0" role="img"></div>
+        <div class="bars__legend" aria-hidden="true"><span>90 days ago</span><span>Today</span></div>
+      </div>
+
+      <div class="spark">
+        <div class="block-head">
+          <span class="block-head__title">Response time</span>
+          <span class="block-head__meta" data-field="spark-summary"></span>
+        </div>
+        <svg class="spark__svg" role="img" focusable="false"></svg>
+      </div>
+    </article>
+  </template>
+</body>
+</html>
