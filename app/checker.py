@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -88,15 +89,33 @@ async def check_site(
 
 
 async def run_checker(
-    sites: dict[int, Site], interval: float, timeout: float, slow_threshold: float
+    sites: dict[int, Site],
+    interval: float,
+    timeout: float,
+    slow_threshold: float,
+    on_check: Callable[[Site], Awaitable[None]] | None = None,
 ) -> None:
-    """Loop forever: check all sites, then wait `interval` seconds."""
+    """Loop forever: check all sites, then wait `interval` seconds.
+
+    `on_check` (optional) is called after every check, e.g. to save the result.
+    If it fails, the error is logged and the loop keeps running.
+    """
+
+    async def check_and_record(client: httpx.AsyncClient, site: Site) -> None:
+        await check_site(client, site, timeout, slow_threshold)
+        if on_check is None:
+            return
+        try:
+            await on_check(site)
+        except Exception:
+            log.exception(
+                "Could not save check result", extra={"event": "storage_error", "site": site.name}
+            )
+
     log.info("Checker started", extra={"event": "checker_started"})
     async with httpx.AsyncClient(headers={"User-Agent": "SitePulse/1.0"}) as client:
         while True:
             current = list(sites.values())
             if current:
-                await asyncio.gather(
-                    *(check_site(client, s, timeout, slow_threshold) for s in current)
-                )
+                await asyncio.gather(*(check_and_record(client, s) for s in current))
             await asyncio.sleep(interval)

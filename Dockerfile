@@ -16,8 +16,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app/ app/
 COPY demo_site/ demo_site/
 
-# 3) Run as a normal user, not root (security best practice)
-RUN useradd --create-home appuser
+# 3) Run as a normal user, not root (security best practice).
+#    The SQLite database lives in /app/data, so this user must own that folder.
+#    A new named volume mounted there copies this owner, so it stays writable.
+RUN useradd --create-home appuser \
+ && mkdir -p /app/data \
+ && chown appuser:appuser /app/data
 USER appuser
 
 # Version of the image, passed by the CI pipeline

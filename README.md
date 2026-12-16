@@ -53,6 +53,7 @@ flowchart LR
 | `DELETE` | `/sites/{id}` | Stop monitoring a website |
 | `GET` | `/health` | Health of SitePulse itself |
 | `GET` | `/metrics` | Prometheus metrics |
+| `GET` | `/api/status` | Overall status, and per site: uptime for 24h / 7d / 30d, 90 daily results and the last 60 checks |
 
 Interactive API docs: <http://localhost:8000/docs>
 
@@ -104,7 +105,7 @@ curl -X POST http://localhost:9000/chaos/ok     # back to normal
 
 ```bash
 docker compose down        # stop
-docker compose down -v     # stop and delete stored metrics and logs
+docker compose down -v     # stop and delete stored metrics, logs and check history
 ```
 
 ## Run the tests without Docker
@@ -121,10 +122,11 @@ pytest -v
 app/                      SitePulse API (FastAPI)
   main.py                 endpoints, request metrics and request logs
   checker.py              background job that checks every website
+  storage.py              SQLite storage: saved sites and check history
   metrics.py              Prometheus metrics
   logging_setup.py        JSON log format
 demo_site/main.py         demo shop that can be made slow or down
-tests/test_app.py         automated tests (pytest)
+tests/                    automated tests (pytest), each test uses a temporary database
 Dockerfile                container image
 docker-compose.yml        starts the app and all tools
 .github/workflows/        CI/CD pipeline
@@ -144,6 +146,7 @@ All settings are environment variables (see `docker-compose.yml`):
 | `SLOW_THRESHOLD_SECONDS` | `1.0` | A site slower than this is **slow** |
 | `DEFAULT_SITES` | – | Sites to monitor on start: `name=url,name=url` |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `SITEPULSE_DB_PATH` | `data/sitepulse.db` | SQLite file with the sites and their check history (kept 90 days) |
 
 No passwords or tokens are stored in this repository. The pipeline uses the automatic `GITHUB_TOKEN` secret.
 

@@ -6,13 +6,16 @@ Endpoints:
   DELETE /sites/{id}   stop monitoring a website
   GET    /health       health of SitePulse itself
   GET    /metrics      Prometheus metrics
+  GET    /api/status   current status, uptime and check history of every site
 """
 
 import asyncio
 import logging
 import os
+import sqlite3
 import time
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -21,6 +24,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import metrics
 from .checker import Site, run_checker
 from .logging_setup import setup_logging
+from .storage import RETENTION_DAYS, Storage, utc_iso
 
 # ---------------------------------------------------------------------------
 # Settings (all come from environment variables, with safe defaults)
@@ -32,30 +36,70 @@ CHECK_INTERVAL = float(os.getenv("CHECK_INTERVAL_SECONDS", "15"))
 CHECK_TIMEOUT = float(os.getenv("CHECK_TIMEOUT_SECONDS", "5"))
 SLOW_THRESHOLD = float(os.getenv("SLOW_THRESHOLD_SECONDS", "1.0"))
 DEFAULT_SITES = os.getenv("DEFAULT_SITES", "")   # "name=url,name=url"
+DB_PATH = os.getenv("SITEPULSE_DB_PATH", "data/sitepulse.db")
+RETENTION_INTERVAL = 3600   # delete old checks once per hour
 
 setup_logging(os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("sitepulse.api")
 
-# In-memory storage: simple on purpose (the project is about deployment).
+# The sites and their check history are saved in SQLite (app/storage.py).
+# The current status of each site is also kept in memory, in `sites`,
+# because the checker and the metrics work with these Site objects.
+storage = Storage(DB_PATH)
 sites: dict[int, Site] = {}
-_next_id = 1
+
+
+def remember_site(site: Site) -> None:
+    sites[site.id] = site
+    metrics.SITES_MONITORED.set(len(sites))
 
 
 def add_site(name: str, url: str) -> Site:
-    global _next_id
-    site = Site(id=_next_id, name=name, url=url)
-    sites[site.id] = site
-    _next_id += 1
-    metrics.SITES_MONITORED.set(len(sites))
+    """Save a new site in the database and start monitoring it.
+    Raises sqlite3.IntegrityError if the URL is already saved."""
+    site_id, created_at = storage.add_site(name, url)
+    site = Site(id=site_id, name=name, url=url, created_at=created_at)
+    remember_site(site)
     return site
 
 
+def load_saved_sites() -> None:
+    for row in storage.list_sites():
+        remember_site(Site(id=row["id"], name=row["name"], url=row["url"],
+                           created_at=row["created_at"]))
+    log.info(f"Loaded {len(sites)} saved sites", extra={"event": "sites_loaded"})
+
+
 def load_default_sites() -> None:
+    """Add the DEFAULT_SITES whose URL is not saved yet."""
     for item in filter(None, (p.strip() for p in DEFAULT_SITES.split(","))):
         name, _, url = item.partition("=")
-        if name and url:
-            add_site(name.strip(), url.strip())
-            log.info("Default site added", extra={"event": "site_added", "site": name, "url": url})
+        name, url = name.strip(), url.strip()
+        if not (name and url) or any(s.url == url for s in sites.values()):
+            continue
+        add_site(name, url)
+        log.info("Default site added", extra={"event": "site_added", "site": name, "url": url})
+
+
+async def save_check(site: Site) -> None:
+    """Called by the checker after every check. The write runs in a thread
+    so it never blocks the event loop."""
+    await asyncio.to_thread(
+        storage.record_check,
+        site.id, site.last_checked, site.status, site.status_code, site.response_ms,
+    )
+
+
+async def delete_old_checks_hourly() -> None:
+    while True:
+        try:
+            deleted = await asyncio.to_thread(storage.delete_old_checks, RETENTION_DAYS)
+            if deleted:
+                log.info(f"Deleted {deleted} checks older than {RETENTION_DAYS} days",
+                         extra={"event": "retention"})
+        except Exception:
+            log.exception("Could not delete old checks", extra={"event": "storage_error"})
+        await asyncio.sleep(RETENTION_INTERVAL)
 
 
 @asynccontextmanager
@@ -64,14 +108,15 @@ async def lifespan(app: FastAPI):
         "SitePulse is starting",
         extra={"event": "startup", "owner": OWNER, "version": APP_VERSION},
     )
+    load_saved_sites()
     load_default_sites()
-    task = None
+    tasks = [asyncio.create_task(delete_old_checks_hourly())]
     if CHECKER_ENABLED:
-        task = asyncio.create_task(
-            run_checker(sites, CHECK_INTERVAL, CHECK_TIMEOUT, SLOW_THRESHOLD)
-        )
+        tasks.append(asyncio.create_task(
+            run_checker(sites, CHECK_INTERVAL, CHECK_TIMEOUT, SLOW_THRESHOLD, save_check)
+        ))
     yield
-    if task:
+    for task in tasks:
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -140,7 +185,10 @@ class SiteIn(BaseModel):
 def create_site(body: SiteIn):
     if any(s.url == body.url for s in sites.values()):
         raise HTTPException(409, "This URL is already being monitored")
-    site = add_site(body.name, body.url)
+    try:
+        site = add_site(body.name, body.url)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "This URL is already being monitored") from None
     log.info("Site added", extra={"event": "site_added", "site": site.name, "url": site.url})
     return to_json(site)
 
@@ -155,6 +203,7 @@ def delete_site(site_id: int):
     site = sites.pop(site_id, None)
     if site is None:
         raise HTTPException(404, f"Site {site_id} not found")
+    storage.delete_site(site_id)   # its checks are deleted too (ON DELETE CASCADE)
     metrics.forget_site(site.name)
     metrics.SITES_MONITORED.set(len(sites))
     log.info("Site removed", extra={"event": "site_removed", "site": site.name})
@@ -174,6 +223,41 @@ def health():
 @app.get("/metrics")
 def prometheus_metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.get("/api/status")
+def api_status():
+    now = datetime.now(timezone.utc)
+    current = sorted(sites.values(), key=lambda s: s.id)
+    result = []
+    for site in current:
+        result.append({
+            "id": site.id,
+            "name": site.name,
+            "url": site.url,
+            "status": site.status,
+            "response_ms": site.response_ms,
+            "last_checked": site.last_checked,
+            **storage.uptime_windows(site.id, now),
+            "daily": storage.daily_uptime(site.id, now.date()),
+            "recent": storage.recent_checks(site.id),
+        })
+    return {
+        "overall": overall_status(current),
+        "generated_at": utc_iso(now),
+        "check_interval_seconds": int(CHECK_INTERVAL) if CHECK_INTERVAL.is_integer()
+        else CHECK_INTERVAL,
+        "sites": result,
+    }
+
+
+def overall_status(current: list[Site]) -> str:
+    statuses = {s.status for s in current}
+    if "down" in statuses:
+        return "outage"
+    if "slow" in statuses:
+        return "degraded"
+    return "operational"
 
 
 def to_json(site: Site) -> dict:

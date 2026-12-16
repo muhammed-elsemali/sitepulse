@@ -12,3 +12,5 @@ logging
 scripts
 *.md
 .env
+data/
+*.db
