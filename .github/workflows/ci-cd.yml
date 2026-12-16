@@ -1,0 +1,130 @@
+# CI/CD pipeline: build -> test -> package (Docker image) -> push to GitHub Container Registry
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]          # e.g. git tag v1.0.0 -> image tagged 1.0.0
+  pull_request:
+    branches: [main]
+  workflow_dispatch:           # allows a manual run from the Actions tab
+
+permissions:
+  contents: read
+  packages: write              # needed to push the image to ghcr.io
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+jobs:
+  # ---------------- Stage 1: BUILD ----------------
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (code style and common mistakes)
+        run: ruff check .
+
+      - name: Compile all Python files
+        run: python -m compileall -q app demo_site
+
+  # ---------------- Stage 2: TEST ----------------
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run automated tests
+        run: pytest -v --junitxml=test-results.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results.xml
+
+  # ---------------- Stage 3: PACKAGE ----------------
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Image tags: version from git tag (1.0.0, 1.0), short commit sha, and "latest" on main
+      - name: Decide image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build the Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: sitepulse:ci
+          build-args: APP_VERSION=${{ steps.meta.outputs.version }}
+
+      # Start the new container and call /health before we publish it
+      - name: Smoke test the image
+        run: |
+          docker run -d --name smoke -p 8000:8000 -e CHECKER_ENABLED=false sitepulse:ci
+          for i in $(seq 1 15); do
+            if curl -fs http://localhost:8000/health; then echo; echo "Health check passed"; exit 0; fi
+            sleep 2
+          done
+          docker logs smoke
+          exit 1
+
+      # Security scan of the image (report only, does not stop the pipeline)
+      - name: Scan image for vulnerabilities
+        uses: anchore/scan-action@v6
+        with:
+          image: sitepulse:ci
+          fail-build: false
+          severity-cutoff: critical
+          output-format: table
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}   # automatic secret, never stored in the repo
+
+      - name: Push the image
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: APP_VERSION=${{ steps.meta.outputs.version }}

@@ -1,0 +1,22 @@
+# Prometheus configuration
+global:
+  scrape_interval: 5s        # how often Prometheus collects metrics
+  evaluation_interval: 5s    # how often alert rules are checked
+
+rule_files:
+  - /etc/prometheus/alert_rules.yml
+
+scrape_configs:
+  # Our application: Prometheus calls http://sitepulse:8000/metrics
+  - job_name: sitepulse
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["sitepulse:8000"]
+        labels:
+          app: sitepulse
+          owner: "20222022635"
+
+  # Prometheus also monitors itself
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

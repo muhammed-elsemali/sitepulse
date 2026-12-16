@@ -1,0 +1,45 @@
+# Alert rules - visible in Prometheus under "Alerts"
+groups:
+  - name: sitepulse-alerts
+    rules:
+      # A monitored website has failed its checks for 30 seconds
+      - alert: SiteDown
+        expr: sitepulse_site_up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Site {{ $labels.site }} is down"
+          description: "SitePulse could not reach {{ $labels.site }} for more than 30 seconds."
+
+      # A monitored website answers, but slower than 1 second for 1 minute
+      - alert: SiteSlow
+        expr: sitepulse_site_response_seconds > 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Site {{ $labels.site }} is slow"
+          description: "Response time of {{ $labels.site }} is {{ $value | humanizeDuration }}."
+
+      # SitePulse itself cannot be scraped (the app is down)
+      - alert: SitePulseDown
+        expr: up{job="sitepulse"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "SitePulse API is down"
+          description: "Prometheus cannot scrape the SitePulse /metrics endpoint."
+
+      # More than 20% of API requests are client or server errors
+      - alert: HighApiErrorRate
+        expr: |
+          sum(rate(sitepulse_http_requests_total{status=~"4..|5.."}[1m]))
+            / sum(rate(sitepulse_http_requests_total[1m])) > 0.2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High error rate on the SitePulse API"
+          description: "{{ $value | humanizePercentage }} of API requests are failing."
