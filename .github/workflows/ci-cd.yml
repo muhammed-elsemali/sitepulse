@@ -3,10 +3,10 @@ name: CI/CD
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     tags: ["v*.*.*"]          # e.g. git tag v1.0.0 -> image tagged 1.0.0
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:           # allows a manual run from the Actions tab
 
 permissions:
@@ -65,6 +65,7 @@ jobs:
   # ---------------- Stage 3: PACKAGE ----------------
   package:
     needs: test
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
