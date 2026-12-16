@@ -4,7 +4,10 @@ name: sitepulse
 services:
   # ---------- The application ----------
   sitepulse:
-    build: .
+    build:
+      context: .
+      args:
+        APP_VERSION: "1.0.0"
     image: sitepulse:local
     ports:
       - "8000:8000"
