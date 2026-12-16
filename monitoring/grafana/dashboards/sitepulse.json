@@ -644,7 +644,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (level) (count_over_time({service=\"sitepulse\"}[1m]))",
+          "expr": "sum by (level) (count_over_time({service=\"sitepulse\", level=~\".+\"}[1m]))",
           "legendFormat": "{{level}}"
         }
       ],

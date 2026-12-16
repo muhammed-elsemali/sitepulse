@@ -15,10 +15,13 @@ for i in $(seq 1 30); do
   curl -s -o /dev/null "$API/health"
 done
 
-echo "3) Some client errors (4xx)"
-curl -s -o /dev/null -X POST "$API/sites" -H "Content-Type: application/json" -d '{"name":"bad","url":"not-a-url"}'   # 422
-curl -s -o /dev/null -X POST "$API/sites" -H "Content-Type: application/json" -d '{"name":"github","url":"https://github.com"}'  # 409
-curl -s -o /dev/null -X DELETE "$API/sites/999"   # 404
+echo "3) Some client errors (4xx), sent several times"
+for i in $(seq 1 5); do
+  curl -s -o /dev/null -X POST "$API/sites" -H "Content-Type: application/json" -d '{"name":"bad","url":"not-a-url"}'   # 422
+  curl -s -o /dev/null -X POST "$API/sites" -H "Content-Type: application/json" -d '{"name":"github","url":"https://github.com"}'  # 409
+  curl -s -o /dev/null -X DELETE "$API/sites/999"   # 404
+  sleep 3
+done
 
 echo "4) Demo shop becomes SLOW for 60 seconds"
 curl -s -X POST "$SHOP/chaos/slow"; echo
