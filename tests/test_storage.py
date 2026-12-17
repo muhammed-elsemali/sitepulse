@@ -282,14 +282,14 @@ def test_migration_adds_error_kind_and_keeps_old_rows(tmp_path):
 
 
 # ------------------------------------------------------------- retention
-def test_retention_delete_uses_the_site_time_index(storage):
+def test_retention_delete_uses_the_covering_index(storage):
     with sqlite3.connect(storage.path) as conn:
         plan = conn.execute(
             "EXPLAIN QUERY PLAN " + DELETE_OLD_CHECKS_SQL, (1, utc_iso())
         ).fetchall()
     detail = " ".join(row[-1] for row in plan)
-    assert "USING INDEX idx_checks_site_time" in detail or \
-        "USING COVERING INDEX idx_checks_site_time" in detail
+    assert "USING INDEX idx_checks_site_time_status" in detail or \
+        "USING COVERING INDEX idx_checks_site_time_status" in detail
     assert "SCAN checks" not in detail
 
 

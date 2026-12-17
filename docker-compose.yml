@@ -20,6 +20,8 @@ services:
       CANARY_URL: ${CANARY_URL:-https://www.google.com}
       # Wait after the host wakes from sleep before checking again
       RESUME_GRACE_SECONDS: ${RESUME_GRACE_SECONDS:-30}
+      # Reuse one computed /api/status answer for this many seconds (0 = off)
+      API_CACHE_SECONDS: ${API_CACHE_SECONDS:-5}
     volumes:
       - sitepulse-data:/app/data     # sites and check history survive restarts
     depends_on:

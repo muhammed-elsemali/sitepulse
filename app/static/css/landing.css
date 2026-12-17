@@ -393,7 +393,12 @@ code {
 .preview__status { display: block; font-size: var(--text-xs); color: var(--color-text-muted); }
 .preview__more { padding: var(--space-2) var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
 
-.preview__row--skeleton { animation: none; }
+/* Same height as a real row (a name line and a status line), and two of them
+   like the default setup, so the card does not grow when the data arrives. */
+.preview__row--skeleton {
+  animation: none;
+  min-height: calc(2 * var(--space-3) + 1.5 * (var(--text-sm) + var(--text-xs)));
+}
 .preview__row--skeleton span {
   height: 12px;
   border-radius: var(--radius-xs);

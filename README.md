@@ -65,7 +65,7 @@ When the monitor itself has no network, sites show as **Unknown** (grey), not do
 | `GET` | `/metrics` | Prometheus metrics |
 | `GET` | `/` | Landing page (HTML) with a live preview of the monitored sites |
 | `GET` | `/status` | Public status page (HTML): overall state, 90-day uptime bars and response time per site |
-| `GET` | `/api/status` | Overall status, monitor state, and per site: uptime for 24h / 7d / 30d, 90 daily results (with coverage) and the last 60 checks |
+| `GET` | `/api/status` | Overall status, monitor state, and per site: uptime for 24h / 7d / 30d, 90 daily results (with coverage) and the last 60 checks. Computed at most once every `API_CACHE_SECONDS` |
 
 Interactive API docs: <http://localhost:8000/docs>
 
@@ -99,6 +99,33 @@ The checker never blames a site for a problem with our own network.
   striped when less than half of the day was monitored. `monitor.status` is `offline`
   when the last round with a working network is older than 3 × the interval. The page
   then shows "The monitor is offline. Results may be old."
+
+## Performance
+
+`/api/status` stays fast however long the history is. Measured on a 90-day database
+(1.55 million checks), it answers in about 3 ms (it took about 1 s before).
+
+- **Daily rollup.** The table `daily_stats` has one row per site and UTC day, with the number
+  of `up`, `slow`, `down` and `unknown` checks. Each new check updates it in the same
+  transaction, so the two tables always agree. An older database gets the table on the
+  first start, built once from the existing checks.
+- **Uptime windows:**
+  - `uptime_24h` is exact: it is computed from the raw checks of the last 24 hours.
+  - `uptime_7d` and `uptime_30d` come from `daily_stats`. They cover the last 7 and 30
+    **UTC days, today included**. So "7 days" means today so far plus the 6 days before it.
+  - The 90 daily bars, their coverage and the totals loaded on startup also come
+    from `daily_stats`, so they read at most 90 rows per site.
+- **Covering index.** `checks(site_id, checked_at, status)` serves every query on `checks`
+  without reading the table rows. Old checks and old `daily_stats` rows are deleted per site,
+  through an index (no full table scan).
+- **Response cache.** The `/api/status` answer is computed at most once every
+  `API_CACHE_SECONDS` (default 5) and shared by every open page. When many requests arrive
+  at once, one computes and the others wait for its result. Adding or deleting a site
+  clears the cache.
+- **One database connection per thread**, reused, instead of a new one for each query.
+- **HTTP:** responses of 1000 bytes or more are gzip-compressed. Browsers may keep
+  `/static/*` for an hour (`Cache-Control: public, max-age=3600`). They must revalidate
+  `/` and `/status` (`no-cache`), and must not store `/api/status` (`no-store`).
 
 ## How to run
 
@@ -167,7 +194,8 @@ pytest -v
 app/                      SitePulse API (FastAPI)
   main.py                 endpoints, request metrics and request logs
   checker.py              background job that checks every website
-  storage.py              SQLite storage: saved sites and check history
+  storage.py              SQLite storage: saved sites, check history and daily rollup
+  cache.py                short in-memory cache for the /api/status answer
   static/                 landing page and status page (plain HTML, CSS and JavaScript,
                           no build step); css/base.css holds the shared design tokens
   metrics.py              Prometheus metrics
@@ -196,6 +224,7 @@ All settings are environment variables (see `docker-compose.yml`):
 | `SITEPULSE_DB_PATH` | `data/sitepulse.db` | SQLite file with the sites and their check history (kept 90 days) |
 | `CANARY_URL` | `https://www.google.com` | Checked when a site cannot be reached. If it fails too, the check is **unknown**, not down. Empty turns it off |
 | `RESUME_GRACE_SECONDS` | `30` | Wait after the host wakes from sleep before the next round |
+| `API_CACHE_SECONDS` | `5` | Reuse one computed `/api/status` answer for this many seconds. `0` turns the cache off |
 
 No passwords or tokens are stored in this repository. The pipeline uses the automatic `GITHUB_TOKEN` secret.
 

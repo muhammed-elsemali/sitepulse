@@ -49,24 +49,67 @@
       </span>
       <div class="overall__body">
         <h1 id="overall-title" class="overall__title">Checking status…</h1>
+        <!-- The text that changes when data arrives comes last, so nothing moves after it -->
         <p class="overall__meta">
-          <span id="updated">Loading…</span>
-          <span class="overall__sep" aria-hidden="true">·</span>
           <span id="interval">Checks every 10 seconds</span>
+          <span class="overall__sep" aria-hidden="true">·</span>
+          <span id="updated">Loading…</span>
         </p>
       </div>
     </section>
 
     <section class="sites-section" aria-labelledby="sites-heading">
       <h2 id="sites-heading" class="section-title">Monitored sites</h2>
+      <!-- Two skeleton cards (the default setup has two sites). They use the same
+           classes as a real card, so they have exactly the same height. -->
       <div id="sites" class="sites" aria-busy="true">
         <div class="card card--skeleton" aria-hidden="true">
-          <div class="sk sk--title"></div><div class="sk sk--line"></div>
-          <div class="sk sk--stats"></div><div class="sk sk--bars"></div>
+          <div class="site__head">
+            <div class="site__id">
+              <div class="site__name"><span class="sk sk--name">&nbsp;</span></div>
+              <span class="site__url"><span class="sk sk--url">&nbsp;</span></span>
+            </div>
+            <div class="pill sk">&nbsp;</div>
+          </div>
+          <dl class="stats">
+            <div class="stat"><dt>&nbsp;</dt><dd><span class="sk sk--value">&nbsp;</span></dd></div>
+            <div class="stat"><dt>&nbsp;</dt><dd><span class="sk sk--value">&nbsp;</span></dd></div>
+            <div class="stat"><dt>&nbsp;</dt><dd><span class="sk sk--value">&nbsp;</span></dd></div>
+            <div class="stat"><dt>&nbsp;</dt><dd><span class="sk sk--value">&nbsp;</span></dd></div>
+          </dl>
+          <div class="history">
+            <div class="block-head"><span class="sk sk--label">&nbsp;</span></div>
+            <div class="bars sk"></div>
+            <div class="bars__legend"><span>&nbsp;</span></div>
+          </div>
+          <div class="spark">
+            <div class="block-head"><span class="sk sk--label">&nbsp;</span></div>
+            <div class="spark__svg sk"></div>
+          </div>
         </div>
         <div class="card card--skeleton" aria-hidden="true">
-          <div class="sk sk--title"></div><div class="sk sk--line"></div>
-          <div class="sk sk--stats"></div><div class="sk sk--bars"></div>
+          <div class="site__head">
+            <div class="site__id">
+              <div class="site__name"><span class="sk sk--name">&nbsp;</span></div>
+              <span class="site__url"><span class="sk sk--url">&nbsp;</span></span>
+            </div>
+            <div class="pill sk">&nbsp;</div>
+          </div>
+          <dl class="stats">
+            <div class="stat"><dt>&nbsp;</dt><dd><span class="sk sk--value">&nbsp;</span></dd></div>
+            <div class="stat"><dt>&nbsp;</dt><dd><span class="sk sk--value">&nbsp;</span></dd></div>
+            <div class="stat"><dt>&nbsp;</dt><dd><span class="sk sk--value">&nbsp;</span></dd></div>
+            <div class="stat"><dt>&nbsp;</dt><dd><span class="sk sk--value">&nbsp;</span></dd></div>
+          </dl>
+          <div class="history">
+            <div class="block-head"><span class="sk sk--label">&nbsp;</span></div>
+            <div class="bars sk"></div>
+            <div class="bars__legend"><span>&nbsp;</span></div>
+          </div>
+          <div class="spark">
+            <div class="block-head"><span class="sk sk--label">&nbsp;</span></div>
+            <div class="spark__svg sk"></div>
+          </div>
         </div>
       </div>
     </section>

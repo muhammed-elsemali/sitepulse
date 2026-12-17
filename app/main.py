@@ -10,7 +10,15 @@ Endpoints:
                        plus the state of the monitor itself
   GET    /             landing page (HTML)
   GET    /status       public status page (HTML)
-  GET    /static/...   CSS and JavaScript of the status page
+  GET    /static/...   CSS and JavaScript of the pages
+
+Performance:
+  - /api/status is computed at most once every API_CACHE_SECONDS (default 5) and
+    the same answer is served to everyone meanwhile. Adding or deleting a site
+    clears it. Browsers must not cache it (Cache-Control: no-store).
+  - Responses of 1000 bytes or more are gzip-compressed when the client accepts it.
+  - /static/* may be cached by browsers for an hour; "/" and "/status" must be
+    revalidated every time (Cache-Control: no-cache), so a new version shows at once.
 """
 
 import asyncio
@@ -23,12 +31,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field, field_validator
 
 from . import metrics
+from .cache import ResponseCache
 from .checker import RESUME_FACTOR, MonitorState, Site, run_checker
 from .logging_setup import setup_logging
 from .storage import RETENTION_DAYS, Storage, utc_iso
@@ -49,7 +59,12 @@ DB_PATH = os.getenv("SITEPULSE_DB_PATH", "data/sitepulse.db")
 CANARY_URL = os.getenv("CANARY_URL", "https://www.google.com").strip()
 # After the host wakes from sleep, wait this long before the next round
 RESUME_GRACE = float(os.getenv("RESUME_GRACE_SECONDS", "30"))
+# How long one computed /api/status answer is reused. 0 turns the cache off.
+API_CACHE_SECONDS = float(os.getenv("API_CACHE_SECONDS", "5"))
 RETENTION_INTERVAL = 3600   # delete old checks once per hour
+STATIC_CACHE_CONTROL = "public, max-age=3600"
+PAGE_CACHE_CONTROL = "no-cache"
+API_CACHE_CONTROL = "no-store"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 setup_logging(os.getenv("LOG_LEVEL", "INFO"))
@@ -61,6 +76,7 @@ log = logging.getLogger("sitepulse.api")
 storage = Storage(DB_PATH)
 sites: dict[int, Site] = {}
 monitor = MonitorState()    # updated by the checker after every round
+api_cache: ResponseCache[bytes] = ResponseCache(API_CACHE_SECONDS)   # the /api/status body
 
 
 def remember_site(site: Site) -> None:
@@ -152,11 +168,23 @@ async def lifespan(app: FastAPI):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+    storage.close()             # close the database connection of every thread
     log.info("SitePulse stopped", extra={"event": "shutdown"})
 
 
+class CachedStaticFiles(StaticFiles):
+    """Static files that browsers may keep for an hour."""
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = STATIC_CACHE_CONTROL
+        return response
+
+
 app = FastAPI(title="SitePulse", version=APP_VERSION, lifespan=lifespan)
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/static", CachedStaticFiles(directory=STATIC_DIR), name="static")
+# Part of Starlette, so no new dependency. Prometheus also accepts gzip for /metrics.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +250,7 @@ def create_site(body: SiteIn):
         site = add_site(body.name, body.url)
     except sqlite3.IntegrityError:
         raise HTTPException(409, "This URL is already being monitored") from None
+    api_cache.clear()
     log.info("Site added", extra={"event": "site_added", "site": site.name, "url": site.url})
     return to_json(site)
 
@@ -239,6 +268,7 @@ def delete_site(site_id: int):
     storage.delete_site(site_id)   # its checks are deleted too (ON DELETE CASCADE)
     metrics.forget_site(site.name)
     metrics.SITES_MONITORED.set(len(sites))
+    api_cache.clear()
     log.info("Site removed", extra={"event": "site_removed", "site": site.name})
     return Response(status_code=204)
 
@@ -260,6 +290,16 @@ def prometheus_metrics():
 
 @app.get("/api/status")
 def api_status():
+    """Served from the cache (see build_status). The browser must not cache it:
+    the page polls it, and our own cache is short enough."""
+    body = api_cache.get(build_status)
+    return Response(body, media_type="application/json",
+                    headers={"Cache-Control": API_CACHE_CONTROL})
+
+
+def build_status() -> bytes:
+    """The /api/status answer, already encoded as JSON, so cached answers are not
+    encoded again for each request."""
     now = datetime.now(timezone.utc)
     current = sorted(sites.values(), key=lambda s: s.id)
     result = []
@@ -275,24 +315,26 @@ def api_status():
             "daily": storage.daily_uptime(site.id, now, CHECK_INTERVAL),
             "recent": storage.recent_checks(site.id),
         })
-    return {
+    return JSONResponse({
         "overall": overall_status(current),
         "generated_at": utc_iso(now),
         "check_interval_seconds": int(CHECK_INTERVAL) if CHECK_INTERVAL.is_integer()
         else CHECK_INTERVAL,
         "monitor": monitor_status(now),
         "sites": result,
-    }
+    }).body
 
 
 @app.get("/", include_in_schema=False)
 def landing_page():
-    return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
+    return FileResponse(STATIC_DIR / "index.html", media_type="text/html",
+                        headers={"Cache-Control": PAGE_CACHE_CONTROL})
 
 
 @app.get("/status", include_in_schema=False)
 def status_page():
-    return FileResponse(STATIC_DIR / "status.html", media_type="text/html")
+    return FileResponse(STATIC_DIR / "status.html", media_type="text/html",
+                        headers={"Cache-Control": PAGE_CACHE_CONTROL})
 
 
 def monitor_status(now: datetime) -> dict:

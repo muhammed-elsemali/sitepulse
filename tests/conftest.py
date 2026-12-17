@@ -23,9 +23,14 @@ from app.storage import Storage  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def storage(tmp_path, monkeypatch) -> Storage:
-    """A fresh database in tmp_path, and no sites in memory."""
+    """A fresh database in tmp_path, no sites in memory and the /api/status
+    cache turned off (the cache tests turn it on themselves)."""
     store = Storage(str(tmp_path / "sitepulse.db"))
     monkeypatch.setattr(main, "storage", store)
+    monkeypatch.setattr(main.api_cache, "seconds", 0)
+    main.api_cache.clear()
     main.sites.clear()
     yield store
     main.sites.clear()
+    main.api_cache.clear()
+    store.close()
