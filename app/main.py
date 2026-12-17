@@ -7,6 +7,7 @@ Endpoints:
   GET    /health       health of SitePulse itself
   GET    /metrics      Prometheus metrics
   GET    /api/status   current status, uptime and check history of every site
+  GET    /             landing page (HTML)
   GET    /status       public status page (HTML)
   GET    /static/...   CSS and JavaScript of the status page
 """
@@ -268,6 +269,11 @@ def api_status():
         else CHECK_INTERVAL,
         "sites": result,
     }
+
+
+@app.get("/", include_in_schema=False)
+def landing_page():
+    return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
 
 
 @app.get("/status", include_in_schema=False)

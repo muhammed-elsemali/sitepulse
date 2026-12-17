@@ -35,7 +35,9 @@ flowchart LR
     graf -- queries logs --> loki
 ```
 
-## Status page
+## Screenshots
+
+![Landing page](docs/screenshots/landing-desktop.png)
 
 ![Status page on desktop](docs/screenshots/status-desktop.png)
 
@@ -57,6 +59,7 @@ flowchart LR
 | `DELETE` | `/sites/{id}` | Stop monitoring a website |
 | `GET` | `/health` | Health of SitePulse itself |
 | `GET` | `/metrics` | Prometheus metrics |
+| `GET` | `/` | Landing page (HTML) with a live preview of the monitored sites |
 | `GET` | `/status` | Public status page (HTML): overall state, 90-day uptime bars and response time per site |
 | `GET` | `/api/status` | Overall status, and per site: uptime for 24h / 7d / 30d, 90 daily results and the last 60 checks |
 
@@ -85,6 +88,7 @@ Then open:
 
 | Service | URL | Login |
 |---|---|---|
+| Landing page | <http://localhost:8000/> | – |
 | SitePulse API | <http://localhost:8000/docs> | – |
 | Status page | <http://localhost:8000/status> | – |
 | Grafana dashboard | <http://localhost:3000> | `admin` / `admin` (or the values in `.env`) |
@@ -129,7 +133,8 @@ app/                      SitePulse API (FastAPI)
   main.py                 endpoints, request metrics and request logs
   checker.py              background job that checks every website
   storage.py              SQLite storage: saved sites and check history
-  static/                 status page (plain HTML, CSS and JavaScript, no build step)
+  static/                 landing page and status page (plain HTML, CSS and JavaScript,
+                          no build step); css/base.css holds the shared design tokens
   metrics.py              Prometheus metrics
   logging_setup.py        JSON log format
 demo_site/main.py         demo shop that can be made slow or down

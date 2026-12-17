@@ -6,6 +6,10 @@
 
 (() => {
   const POLL_MS = 10_000;
+  // Phones show the last 30 days; wider screens show all 90.
+  // Same breakpoint as the CSS (min-width: 640px).
+  const narrowScreen = window.matchMedia("(max-width: 639.98px)");
+  const visibleDays = () => (narrowScreen.matches ? 30 : 90);
   const FETCH_TIMEOUT_MS = 8_000;
   const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -172,7 +176,10 @@
   }
 
   function renderBars(card, daily) {
-    card.daily = Array.isArray(daily) ? daily : [];
+    card.allDaily = Array.isArray(daily) ? daily : [];
+    card.daily = card.allDaily.slice(-visibleDays());
+    card.fields["days-title"].textContent = `Uptime, last ${card.daily.length} days`;
+    card.fields["days-start"].textContent = `${card.daily.length} days ago`;
     const bars = card.bars;
     while (bars.children.length < card.daily.length) {
       const bar = document.createElement("span");
@@ -325,6 +332,7 @@
       bars: $(".bars", root),
       spark: $(".spark__svg", root),
       status: null,
+      allDaily: [],
       daily: [],
       recent: [],
       sparkPoints: [],
@@ -473,6 +481,12 @@
     resizeFrame = requestAnimationFrame(() => {
       for (const card of cards.values()) renderSpark(card, card.recent);
     });
+  });
+  narrowScreen.addEventListener("change", () => {
+    for (const card of cards.values()) {
+      clearBar(card);
+      renderBars(card, card.allDaily);
+    }
   });
   window.addEventListener("scroll", hideTooltip, { passive: true });
   document.addEventListener("pointerdown", (event) => {

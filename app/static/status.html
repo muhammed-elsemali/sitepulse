@@ -7,7 +7,8 @@
   <meta name="theme-color" content="#0b0b0b">
   <meta name="description" content="Live status and uptime of the websites monitored by SitePulse.">
   <title>Status · SitePulse</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230b0b0b'/%3E%3Cpath d='M3 12h4l2-5 4 10 2-5h6' fill='none' stroke='%230aac23' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/status.css">
   <script src="/static/js/status.js" defer></script>
 </head>
@@ -101,11 +102,11 @@
 
       <div class="history">
         <div class="block-head">
-          <span class="block-head__title">Uptime, last 90 days</span>
+          <span class="block-head__title" data-field="days-title">Uptime, last 90 days</span>
           <span class="block-head__meta" data-field="days-summary"></span>
         </div>
         <div class="bars" tabindex="0" role="img"></div>
-        <div class="bars__legend" aria-hidden="true"><span>90 days ago</span><span>Today</span></div>
+        <div class="bars__legend" aria-hidden="true"><span data-field="days-start">90 days ago</span><span>Today</span></div>
       </div>
 
       <div class="spark">
