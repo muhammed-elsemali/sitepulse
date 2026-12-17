@@ -6,7 +6,8 @@ Endpoints:
   DELETE /sites/{id}   stop monitoring a website
   GET    /health       health of SitePulse itself
   GET    /metrics      Prometheus metrics
-  GET    /api/status   current status, uptime and check history of every site
+  GET    /api/status   current status, uptime, coverage and history of every site,
+                       plus the state of the monitor itself
   GET    /             landing page (HTML)
   GET    /status       public status page (HTML)
   GET    /static/...   CSS and JavaScript of the status page
@@ -18,7 +19,7 @@ import os
 import sqlite3
 import time
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -28,7 +29,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field, field_validator
 
 from . import metrics
-from .checker import Site, run_checker
+from .checker import RESUME_FACTOR, MonitorState, Site, run_checker
 from .logging_setup import setup_logging
 from .storage import RETENTION_DAYS, Storage, utc_iso
 
@@ -43,6 +44,11 @@ CHECK_TIMEOUT = float(os.getenv("CHECK_TIMEOUT_SECONDS", "5"))
 SLOW_THRESHOLD = float(os.getenv("SLOW_THRESHOLD_SECONDS", "1.0"))
 DEFAULT_SITES = os.getenv("DEFAULT_SITES", "")   # "name=url,name=url"
 DB_PATH = os.getenv("SITEPULSE_DB_PATH", "data/sitepulse.db")
+# Checked when a site cannot be reached, to tell "the site is down" from
+# "the monitor has no network". An empty value turns the canary off.
+CANARY_URL = os.getenv("CANARY_URL", "https://www.google.com").strip()
+# After the host wakes from sleep, wait this long before the next round
+RESUME_GRACE = float(os.getenv("RESUME_GRACE_SECONDS", "30"))
 RETENTION_INTERVAL = 3600   # delete old checks once per hour
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -54,6 +60,7 @@ log = logging.getLogger("sitepulse.api")
 # because the checker and the metrics work with these Site objects.
 storage = Storage(DB_PATH)
 sites: dict[int, Site] = {}
+monitor = MonitorState()    # updated by the checker after every round
 
 
 def remember_site(site: Site) -> None:
@@ -83,9 +90,12 @@ def load_saved_sites() -> None:
             site.status_code = state["status_code"]
             site.response_ms = state["response_ms"]
             site.last_checked = state["checked_at"]
+            site.error_kind = state["error_kind"]
             site.checks = state["checks"]
             site.failures = state["failures"]
         remember_site(site)
+    # Until the first round ends, the newest saved check is the last round we know of
+    monitor.last_round_at = storage.last_check_time()
     log.info(f"Loaded {len(sites)} saved sites", extra={"event": "sites_loaded"})
 
 
@@ -106,6 +116,7 @@ async def save_check(site: Site) -> None:
     await asyncio.to_thread(
         storage.record_check,
         site.id, site.last_checked, site.status, site.status_code, site.response_ms,
+        site.error_kind,
     )
 
 
@@ -132,7 +143,9 @@ async def lifespan(app: FastAPI):
     tasks = [asyncio.create_task(delete_old_checks_hourly())]
     if CHECKER_ENABLED:
         tasks.append(asyncio.create_task(
-            run_checker(sites, CHECK_INTERVAL, CHECK_TIMEOUT, SLOW_THRESHOLD, save_check)
+            run_checker(sites, CHECK_INTERVAL, CHECK_TIMEOUT, SLOW_THRESHOLD, save_check,
+                        canary_url=CANARY_URL or None, resume_grace=RESUME_GRACE,
+                        monitor=monitor)
         ))
     yield
     for task in tasks:
@@ -259,7 +272,7 @@ def api_status():
             "response_ms": site.response_ms,
             "last_checked": site.last_checked,
             **storage.uptime_windows(site.id, now),
-            "daily": storage.daily_uptime(site.id, now.date()),
+            "daily": storage.daily_uptime(site.id, now, CHECK_INTERVAL),
             "recent": storage.recent_checks(site.id),
         })
     return {
@@ -267,6 +280,7 @@ def api_status():
         "generated_at": utc_iso(now),
         "check_interval_seconds": int(CHECK_INTERVAL) if CHECK_INTERVAL.is_integer()
         else CHECK_INTERVAL,
+        "monitor": monitor_status(now),
         "sites": result,
     }
 
@@ -281,7 +295,21 @@ def status_page():
     return FileResponse(STATIC_DIR / "status.html", media_type="text/html")
 
 
+def monitor_status(now: datetime) -> dict:
+    """The monitor is "online" if its last round with a working network ended
+    less than 3 x interval ago, otherwise "offline" (asleep, stopped or no network)."""
+    last = monitor.last_round_at
+    online = last is not None and (
+        now - datetime.fromisoformat(last) < timedelta(seconds=RESUME_FACTOR * CHECK_INTERVAL)
+    )
+    return {"last_round_at": last, "status": "online" if online else "offline"}
+
+
 def overall_status(current: list[Site]) -> str:
+    """Sites with status "unknown" are ignored. If every site is unknown,
+    the overall status is "unknown" too."""
+    if current and all(s.status == "unknown" for s in current):
+        return "unknown"
     statuses = {s.status for s in current}
     if "down" in statuses:
         return "outage"

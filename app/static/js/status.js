@@ -13,11 +13,14 @@
   const FETCH_TIMEOUT_MS = 8_000;
   const SVG_NS = "http://www.w3.org/2000/svg";
 
-  const STATUS_LABEL = { up: "Up", slow: "Slow", down: "Down", pending: "Pending" };
+  const STATUS_LABEL = {
+    up: "Up", slow: "Slow", down: "Down", unknown: "Unknown", pending: "Pending",
+  };
   const OVERALL_LABEL = {
     operational: "All systems operational",
     degraded: "Some sites are slow",
     outage: "Some sites are down",
+    unknown: "Status unknown",
   };
 
   const $ = (selector, root = document) => root.querySelector(selector);
@@ -27,6 +30,7 @@
     updated: $("#updated"),
     interval: $("#interval"),
     offline: $("#offline"),
+    monitorOffline: $("#monitor-offline"),
     sites: $("#sites"),
     version: $("#version"),
     template: $("#site-template"),
@@ -53,6 +57,9 @@
   const formatMs = (v) => (isNumber(v) ? `${number.format(Math.round(v))} ms` : "—");
   const plural = (n, word) => `${number.format(n)} ${word}${n === 1 ? "" : "s"}`;
   const knownStatus = (s) => (Object.hasOwn(STATUS_LABEL, s) ? s : "pending");
+  const formatCoverage = (v) => (isNumber(v) ? `${Math.round(v * 100)}%` : "—");
+  // Below this share of monitored rounds, a day bar is striped
+  const PARTIAL_COVERAGE = 0.5;
 
   function formatDay(isoDate) {
     const date = new Date(`${isoDate}T00:00:00Z`);
@@ -165,6 +172,7 @@
     showTooltip(bar.getBoundingClientRect(), formatDay(day.date), [
       ["Uptime", isNumber(day.uptime) ? formatPercent(day.uptime) : "No data"],
       ["Checks", number.format(day.checks || 0)],
+      ["Monitored", `${formatCoverage(day.coverage)} of the day`],
     ]);
   }
 
@@ -189,18 +197,30 @@
     while (bars.children.length > card.daily.length) bars.lastElementChild.remove();
 
     let withData = 0;
+    let partial = 0;
     let lowest = null;
     card.daily.forEach((day, i) => {
-      bars.children[i].dataset.level = barLevel(day.uptime);
+      const bar = bars.children[i];
+      bar.dataset.level = barLevel(day.uptime);
+      // Only days with data can be partial; empty days already look empty
+      const isPartial = isNumber(day.uptime) && isNumber(day.coverage)
+        && day.coverage < PARTIAL_COVERAGE;
+      if (isPartial) {
+        bar.dataset.partial = "true";
+        partial += 1;
+      } else {
+        delete bar.dataset.partial;
+      }
       if (isNumber(day.uptime)) {
         withData += 1;
         lowest = lowest === null ? day.uptime : Math.min(lowest, day.uptime);
       }
     });
 
-    const summary = withData
+    let summary = withData
       ? `${plural(withData, "day")} with data, lowest ${formatPercent(lowest)}`
       : "No data yet";
+    if (partial) summary += `, ${plural(partial, "day")} mostly not monitored`;
     card.fields["days-summary"].textContent = summary;
     bars.setAttribute(
       "aria-label",
@@ -298,16 +318,19 @@
       }));
       children.push(svg("polyline", { class: "spark__line", points: line }));
       for (const p of card.sparkPoints) {
-        if (p.check.status === "down") {
-          children.push(svg("circle", { class: "spark__down", cx: p.x, cy: p.y, r: 4 }));
+        if (p.check.status === "down" || p.check.status === "unknown") {
+          const kind = p.check.status === "down" ? "spark__down" : "spark__unknown";
+          children.push(svg("circle", { class: kind, cx: p.x, cy: p.y, r: 4 }));
         }
       }
       const downCount = checks.filter((c) => c.status === "down").length;
+      const unknownCount = checks.filter((c) => c.status === "unknown").length;
       const summary = `avg ${formatMs(average)} · max ${formatMs(max)}`;
       card.fields["spark-summary"].textContent = summary;
       area.setAttribute(
         "aria-label",
-        `Response time of the last ${checks.length} checks: ${summary}, ${plural(downCount, "failed check")}`,
+        `Response time of the last ${checks.length} checks: ${summary}, `
+          + `${plural(downCount, "failed check")}, ${number.format(unknownCount)} unknown`,
       );
     }
 
@@ -358,7 +381,8 @@
     else card.url.removeAttribute("href");
     card.url.title = `Open ${site.url} in a new tab`;
 
-    card.fields.response.textContent = formatMs(site.response_ms);
+    // An unknown check never reached the site, so its time means nothing
+    card.fields.response.textContent = status === "unknown" ? "—" : formatMs(site.response_ms);
     card.fields.uptime_24h.textContent = formatPercent(site.uptime_24h);
     card.fields.uptime_7d.textContent = formatPercent(site.uptime_7d);
     card.fields.uptime_30d.textContent = formatPercent(site.uptime_30d);
@@ -410,6 +434,8 @@
     ui.overall.dataset.state = state;
     ui.overallTitle.textContent = OVERALL_LABEL[state];
     if (previous !== "loading" && previous !== state) replay(ui.overall, "is-changed");
+
+    ui.monitorOffline.hidden = data.monitor?.status !== "offline";
 
     const interval = isNumber(data.check_interval_seconds) ? data.check_interval_seconds : 10;
     ui.interval.textContent = `Checks every ${plural(interval, "second")}`;

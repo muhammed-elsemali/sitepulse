@@ -41,6 +41,10 @@ flowchart LR
 
 ![Status page on desktop](docs/screenshots/status-desktop.png)
 
+When the monitor itself has no network, sites show as **Unknown** (grey), not down:
+
+![Status page while the monitor is offline](docs/screenshots/status-offline.png)
+
 ## Tools used
 
 | Phase | Tool | What it does here |
@@ -61,9 +65,40 @@ flowchart LR
 | `GET` | `/metrics` | Prometheus metrics |
 | `GET` | `/` | Landing page (HTML) with a live preview of the monitored sites |
 | `GET` | `/status` | Public status page (HTML): overall state, 90-day uptime bars and response time per site |
-| `GET` | `/api/status` | Overall status, and per site: uptime for 24h / 7d / 30d, 90 daily results and the last 60 checks |
+| `GET` | `/api/status` | Overall status, monitor state, and per site: uptime for 24h / 7d / 30d, 90 daily results (with coverage) and the last 60 checks |
 
 Interactive API docs: <http://localhost:8000/docs>
+
+## How the checker stays accurate
+
+The checker never blames a site for a problem with our own network.
+
+- **Retry.** When a check fails, the checker waits 2 seconds and tries once more.
+  Only a second failure counts. Each site retries on its own, so the others are not delayed.
+- **Error kind.** Every stored check has an `error_kind`:
+  - `dns`: the name could not be resolved.
+  - `connect`: no connection could be made.
+  - `timeout`: there was no answer in time.
+  - `http`: the site answered 4xx or 5xx.
+  - empty: the check worked.
+- **Canary.** A site that failed with `dns`, `connect` or `timeout` might be fine, and the
+  problem might be on our side. So the checker visits `CANARY_URL` once per round; all
+  sites share that one answer.
+  - If the canary also fails, the check is stored as **unknown**, not down, and a
+    `monitor_offline` warning is logged.
+  - An `http` error is always **down**, because the site answered.
+- **Unknown is not counted.** Uptime is `(up + slow) / (up + slow + down)`. An unknown
+  check does not change uptime, the failure count, or the Prometheus `sitepulse_site_up` gauge.
+  The overall status ignores unknown sites; if every site is unknown, the overall status is `unknown`.
+- **Sleep detection.** Rounds run on a fixed clock. If much more time passed than planned
+  (more than 3 × the interval, for example when a laptop wakes up), the checker logs
+  `monitor_resumed`. It then waits `RESUME_GRACE_SECONDS` before the next round, so
+  Wi-Fi and DNS can come back first.
+- **Coverage.** Each day in `/api/status` has `coverage`: the share of rounds that gave a known
+  result (for today, only the time that has passed). On the status page, a day bar is
+  striped when less than half of the day was monitored. `monitor.status` is `offline`
+  when the last round with a working network is older than 3 × the interval. The page
+  then shows "The monitor is offline. Results may be old."
 
 ## How to run
 
@@ -154,11 +189,13 @@ All settings are environment variables (see `docker-compose.yml`):
 | Variable | Default | Meaning |
 |---|---|---|
 | `CHECK_INTERVAL_SECONDS` | `15` | Time between two rounds of checks |
-| `CHECK_TIMEOUT_SECONDS` | `5` | A site that does not answer in this time is **down** |
+| `CHECK_TIMEOUT_SECONDS` | `5` | A site that does not answer in this time (twice) fails the check |
 | `SLOW_THRESHOLD_SECONDS` | `1.0` | A site slower than this is **slow** |
 | `DEFAULT_SITES` | – | Sites to monitor on start: `name=url,name=url` |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
 | `SITEPULSE_DB_PATH` | `data/sitepulse.db` | SQLite file with the sites and their check history (kept 90 days) |
+| `CANARY_URL` | `https://www.google.com` | Checked when a site cannot be reached. If it fails too, the check is **unknown**, not down. Empty turns it off |
+| `RESUME_GRACE_SECONDS` | `30` | Wait after the host wakes from sleep before the next round |
 
 No passwords or tokens are stored in this repository. The pipeline uses the automatic `GITHUB_TOKEN` secret.
 

@@ -57,6 +57,13 @@ main { flex: 1; padding-top: var(--space-5); padding-bottom: var(--space-7); }
   font-size: var(--text-sm);
 }
 .notice[hidden] { display: none; }
+/* Grey notice: the monitor itself is offline (asleep or without network) */
+.notice--muted {
+  border-color: color-mix(in srgb, var(--color-unknown) 40%, transparent);
+  background: color-mix(in srgb, var(--color-unknown) 10%, transparent);
+  color: var(--color-text-muted);
+}
+.notice--muted .notice__dot { background: var(--color-unknown); animation: none; }
 .notice__dot {
   width: 8px;
   height: 8px;
@@ -83,6 +90,7 @@ main { flex: 1; padding-top: var(--space-5); padding-bottom: var(--space-7); }
 .overall[data-state="operational"] { --state: var(--color-good); --state-text: var(--color-good-text); }
 .overall[data-state="degraded"]    { --state: var(--color-warning); --state-text: var(--color-warning); }
 .overall[data-state="outage"]      { --state: var(--color-critical); --state-text: var(--color-critical-text); }
+.overall[data-state="unknown"]     { --state: var(--color-unknown); --state-text: var(--color-text-muted); }
 
 .overall__icon {
   flex: none;
@@ -107,7 +115,8 @@ main { flex: 1; padding-top: var(--space-5); padding-bottom: var(--space-7); }
 }
 .overall[data-state="operational"] .icon--operational,
 .overall[data-state="degraded"] .icon--degraded,
-.overall[data-state="outage"] .icon--outage { display: block; }
+.overall[data-state="outage"] .icon--outage,
+.overall[data-state="unknown"] .icon--unknown { display: block; }
 .overall[data-state="loading"] .overall__icon { animation: shimmer-opacity 1.4s ease-in-out infinite; }
 
 .overall__title {
@@ -170,6 +179,7 @@ main { flex: 1; padding-top: var(--space-5); padding-bottom: var(--space-7); }
   --state-text: var(--color-critical-text);
   border-color: color-mix(in srgb, var(--color-critical) 35%, transparent);
 }
+.site[data-status="unknown"] { --state: var(--color-unknown); --state-text: var(--color-text-muted); }
 .site.is-changed { animation: flash 900ms var(--ease); }
 
 .site__head {
@@ -236,7 +246,8 @@ main { flex: 1; padding-top: var(--space-5); padding-bottom: var(--space-7); }
   background: var(--state);
   animation: pulse 2s ease-out infinite;
 }
-.site[data-status="pending"] .dot::after { animation: none; }
+.site[data-status="pending"] .dot::after,
+.site[data-status="unknown"] .dot::after { animation: none; }
 
 /* Stats */
 .stats {
@@ -294,6 +305,11 @@ main { flex: 1; padding-top: var(--space-5); padding-bottom: var(--space-7); }
 .bar[data-level="good"]     { background: var(--color-good); }
 .bar[data-level="warning"]  { background: var(--color-warning); }
 .bar[data-level="critical"] { background: var(--color-critical); }
+/* Less than half of the day was monitored: stripes show that data is missing */
+.bar[data-partial="true"] {
+  background-image: repeating-linear-gradient(
+    135deg, rgba(11, 11, 11, 0.55) 0 2px, transparent 2px 4px);
+}
 .bars.is-hovering .bar { opacity: 0.45; }
 .bars.is-hovering .bar.is-active { opacity: 1; }
 
@@ -324,6 +340,7 @@ main { flex: 1; padding-top: var(--space-5); padding-bottom: var(--space-7); }
 }
 .spark__base { stroke: var(--color-border-strong); stroke-width: 1; }
 .spark__down { fill: var(--color-critical); stroke: var(--color-surface); stroke-width: 2; }
+.spark__unknown { fill: var(--color-unknown); stroke: var(--color-surface); stroke-width: 2; }
 .spark__cross { stroke: var(--color-crosshair); stroke-width: 1; }
 .spark__focus { fill: var(--color-text); stroke: var(--color-surface); stroke-width: 2; }
 .spark__empty { fill: var(--color-text-muted); font-size: var(--text-xs); }

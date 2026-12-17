@@ -21,7 +21,7 @@ HTTP_LATENCY = Histogram(
 
 SITE_UP = Gauge(
     "sitepulse_site_up",
-    "1 if the last check of the site succeeded, 0 if it failed",
+    "1 if the last known check of the site succeeded, 0 if it failed (unknown checks do not change it)",
     ["site"],
 )
 
@@ -33,7 +33,7 @@ SITE_RESPONSE_SECONDS = Gauge(
 
 SITE_CHECKS = Counter(
     "sitepulse_site_checks_total",
-    "Number of checks per site and result (up, slow, down)",
+    "Number of checks per site and result (up, slow, down, unknown)",
     ["site", "result"],
 )
 

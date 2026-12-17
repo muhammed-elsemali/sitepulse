@@ -328,6 +328,7 @@ code {
 .preview__overall[data-state="operational"] { --state: var(--color-good); }
 .preview__overall[data-state="degraded"] { --state: var(--color-warning); }
 .preview__overall[data-state="outage"] { --state: var(--color-critical); }
+.preview__overall[data-state="unknown"] { --state: var(--color-unknown); }
 
 .status-dot {
   --state: var(--color-pending);
@@ -342,6 +343,7 @@ code {
 .status-dot[data-status="up"] { --state: var(--color-good); }
 .status-dot[data-status="slow"] { --state: var(--color-warning); }
 .status-dot[data-status="down"] { --state: var(--color-critical); }
+.status-dot[data-status="unknown"] { --state: var(--color-unknown); }
 .status-dot::after {
   content: "";
   position: absolute;
@@ -351,6 +353,8 @@ code {
   animation: pulse 2s ease-out infinite;
 }
 .status-dot[data-status="pending"]::after,
+.status-dot[data-status="unknown"]::after,
+.preview__overall[data-state="unknown"] .status-dot::after,
 .preview__overall[data-state="loading"] .status-dot::after { animation: none; }
 
 .preview__head, .preview__row {

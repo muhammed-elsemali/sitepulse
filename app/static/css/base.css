@@ -26,6 +26,7 @@
   --color-critical: #dc3c3d;
   --color-critical-text: #f07272;
   --color-pending: #8a8a8a;
+  --color-unknown: #8a8a8a;      /* the monitor could not check: not the site's fault */
   --color-no-data: #2e2e2e;
 
   /* Spacing scale */

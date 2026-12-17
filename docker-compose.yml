@@ -16,6 +16,10 @@ services:
       SLOW_THRESHOLD_SECONDS: "1.0"
       DEFAULT_SITES: "demo-shop=http://demo-shop:9000/,example=https://example.com"
       SITEPULSE_DB_PATH: /app/data/sitepulse.db
+      # Checked when a site fails, to tell "site down" from "no network here"
+      CANARY_URL: ${CANARY_URL:-https://www.google.com}
+      # Wait after the host wakes from sleep before checking again
+      RESUME_GRACE_SECONDS: ${RESUME_GRACE_SECONDS:-30}
     volumes:
       - sitepulse-data:/app/data     # sites and check history survive restarts
     depends_on:

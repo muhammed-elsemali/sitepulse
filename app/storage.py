@@ -6,17 +6,31 @@ run in worker threads, so one connection per call keeps things simple and safe.
 
 All timestamps are UTC ISO strings like "2026-12-17T10:00:00+00:00".
 They all have the same format, so comparing them as text sorts them by time.
+
+Check status values: "up", "slow", "down" and "unknown". "unknown" means the
+monitor itself had no network, so we do not know the site's state: those
+checks are kept, but they never count in uptime.
 """
 
+import logging
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 
+log = logging.getLogger("sitepulse.storage")
+
 RETENTION_DAYS = 90
+SECONDS_PER_DAY = 86_400
 # A "slow" answer still counts as available
 IS_OK = "status IN ('up', 'slow')"
+# Checks with a known result. "unknown" checks are left out of uptime:
+# uptime = (up + slow) / (up + slow + down)
+IS_KNOWN = "status IN ('up', 'slow', 'down')"
+
+# Delete per site, so the (site_id, checked_at) index is used instead of a full scan
+DELETE_OLD_CHECKS_SQL = "DELETE FROM checks WHERE site_id = ? AND checked_at < ?"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sites (
@@ -32,7 +46,8 @@ CREATE TABLE IF NOT EXISTS checks (
     checked_at   TEXT NOT NULL,
     status       TEXT NOT NULL,
     status_code  INTEGER,
-    response_ms  REAL
+    response_ms  REAL,
+    error_kind   TEXT      -- dns | connect | timeout | http, NULL when the check succeeded
 );
 
 CREATE INDEX IF NOT EXISTS idx_checks_site_time ON checks (site_id, checked_at);
@@ -46,7 +61,7 @@ def utc_iso(moment: datetime | None = None) -> str:
 
 
 def uptime_percent(ok: int, total: int) -> float | None:
-    """(up + slow) / total * 100, or None when there were no checks."""
+    """(up + slow) / (up + slow + down) * 100, or None when there were no such checks."""
     if not total:
         return None
     return round(100 * ok / total, 2)
@@ -59,6 +74,17 @@ class Storage:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")   # stays on for this file
             conn.executescript(SCHEMA)
+            self._migrate(conn)
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        """Bring an older database up to date. Each step only runs when needed,
+        so it is safe on every startup and never touches existing rows."""
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(checks)")}
+        if "error_kind" not in columns:
+            conn.execute("ALTER TABLE checks ADD COLUMN error_kind TEXT")   # old rows: NULL
+            log.info("Database migrated: added checks.error_kind",
+                     extra={"event": "db_migration"})
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -103,15 +129,17 @@ class Storage:
         status: str,
         status_code: int | None,
         response_ms: float | None,
+        error_kind: str | None = None,
     ) -> bool:
         """Save one check result. Returns False if the site was deleted
         while it was being checked."""
         try:
             with self._connect() as conn:
                 conn.execute(
-                    "INSERT INTO checks (site_id, checked_at, status, status_code, response_ms)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (site_id, checked_at, status, status_code, response_ms),
+                    "INSERT INTO checks"
+                    " (site_id, checked_at, status, status_code, response_ms, error_kind)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (site_id, checked_at, status, status_code, response_ms, error_kind),
                 )
             return True
         except sqlite3.IntegrityError:
@@ -119,15 +147,17 @@ class Storage:
 
     def last_states(self) -> dict[int, dict]:
         """For each site with checks: its latest check (status, status_code,
-        response_ms, checked_at) plus its total check and failure counts.
+        response_ms, checked_at) plus its counts of known checks and failures
+        ("unknown" checks are not counted, like in uptime).
         Used on startup so a restart does not show every site as "pending"."""
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT totals.site_id, totals.checks, totals.failures,
-                       latest.status, latest.status_code, latest.response_ms, latest.checked_at
+                       latest.status, latest.status_code, latest.response_ms, latest.checked_at,
+                       latest.error_kind
                 FROM (
-                    SELECT site_id, COUNT(*) AS checks, SUM(status = 'down') AS failures
+                    SELECT site_id, SUM({IS_KNOWN}) AS checks, SUM(status = 'down') AS failures
                     FROM checks GROUP BY site_id
                 ) AS totals
                 JOIN checks AS latest ON latest.id = (
@@ -139,11 +169,20 @@ class Storage:
             ).fetchall()
         return {row["site_id"]: dict(row) for row in rows}
 
-    def delete_old_checks(self, days: int = RETENTION_DAYS) -> int:
-        """Delete checks older than `days`. Returns how many were deleted."""
-        cutoff = utc_iso(datetime.now(timezone.utc) - timedelta(days=days))
+    def last_check_time(self) -> str | None:
+        """Time of the newest check of any site (None for an empty database)."""
         with self._connect() as conn:
-            return conn.execute("DELETE FROM checks WHERE checked_at < ?", (cutoff,)).rowcount
+            return conn.execute("SELECT MAX(checked_at) FROM checks").fetchone()[0]
+
+    def delete_old_checks(self, days: int = RETENTION_DAYS) -> int:
+        """Delete checks older than `days`, one site at a time so each DELETE
+        uses the (site_id, checked_at) index. Returns how many were deleted."""
+        cutoff = utc_iso(datetime.now(timezone.utc) - timedelta(days=days))
+        deleted = 0
+        with self._connect() as conn:
+            for (site_id,) in conn.execute("SELECT id FROM sites").fetchall():
+                deleted += conn.execute(DELETE_OLD_CHECKS_SQL, (site_id, cutoff)).rowcount
+        return deleted
 
     # ------------------------------------------------------------- statistics
     def uptime_windows(self, site_id: int, now: datetime) -> dict[str, float | None]:
@@ -156,9 +195,9 @@ class Storage:
             row = conn.execute(
                 f"""
                 SELECT
-                  SUM(checked_at >= :c24h),              SUM(checked_at >= :c24h AND {IS_OK}),
-                  SUM(checked_at >= :c7d),               SUM(checked_at >= :c7d  AND {IS_OK}),
-                  COUNT(*),                              SUM({IS_OK})
+                  SUM(checked_at >= :c24h AND {IS_KNOWN}), SUM(checked_at >= :c24h AND {IS_OK}),
+                  SUM(checked_at >= :c7d  AND {IS_KNOWN}), SUM(checked_at >= :c7d  AND {IS_OK}),
+                  SUM({IS_KNOWN}),                         SUM({IS_OK})
                 FROM checks
                 WHERE site_id = :site AND checked_at >= :c30d
                 """,
@@ -172,16 +211,27 @@ class Storage:
             "uptime_30d": uptime_percent(values[5], values[4]),
         }
 
-    def daily_uptime(self, site_id: int, today: date, days: int = RETENTION_DAYS) -> list[dict]:
-        """One entry per day for the last `days` days (oldest first).
+    def daily_uptime(
+        self, site_id: int, now: datetime, interval: float, days: int = RETENTION_DAYS
+    ) -> list[dict]:
+        """One entry per UTC day for the last `days` days (oldest first).
+
+        uptime:   (up + slow) / (up + slow + down), None when there is no known check.
+        checks:   every stored check of that day, "unknown" ones included.
+        coverage: known checks / expected rounds (seconds of the day / interval;
+                  for today only the seconds that have passed), at most 1.
         The database groups the rows by day; Python only fills in empty days."""
+        now = now.astimezone(timezone.utc)
+        today = now.date()
         first_day = today - timedelta(days=days - 1)
+        seconds_today = (now - datetime.combine(today, time(), timezone.utc)).total_seconds()
         with self._connect() as conn:
             rows = conn.execute(
                 f"""
                 SELECT substr(checked_at, 1, 10) AS day,
                        COUNT(*)                  AS total,
-                       SUM({IS_OK})            AS ok
+                       SUM({IS_KNOWN})           AS known,
+                       SUM({IS_OK})              AS ok
                 FROM checks
                 WHERE site_id = ? AND checked_at >= ?
                 GROUP BY day
@@ -193,11 +243,14 @@ class Storage:
         for offset in range(days):
             day = (first_day + timedelta(days=offset)).isoformat()
             row = by_day.get(day)
-            total = row["total"] if row else 0
+            known = row["known"] if row else 0
+            seconds = seconds_today if offset == days - 1 else SECONDS_PER_DAY
+            expected = max(seconds / interval, 1)
             result.append({
                 "date": day,
-                "uptime": uptime_percent(row["ok"], total) if row else None,
-                "checks": total,
+                "uptime": uptime_percent(row["ok"], known) if row else None,
+                "checks": row["total"] if row else 0,
+                "coverage": round(min(known / expected, 1.0), 3),
             })
         return result
 

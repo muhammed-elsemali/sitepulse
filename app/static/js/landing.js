@@ -11,11 +11,14 @@
   const PREVIEW_ROWS = 5;
   const COUNT_MS = 1400;
 
-  const STATUS_LABEL = { up: "Up", slow: "Slow", down: "Down", pending: "Pending" };
+  const STATUS_LABEL = {
+    up: "Up", slow: "Slow", down: "Down", unknown: "Unknown", pending: "Pending",
+  };
   const OVERALL_LABEL = {
     operational: "All systems operational",
     degraded: "Some sites are slow",
     outage: "Some sites are down",
+    unknown: "Status unknown",
   };
 
   const $ = (selector, root = document) => root.querySelector(selector);
@@ -270,7 +273,7 @@
     siteCell.append(dot, text);
 
     const response = document.createElement("span");
-    response.textContent = formatMs(site.response_ms);
+    response.textContent = status === "unknown" ? "—" : formatMs(site.response_ms);
     const uptime = document.createElement("span");
     uptime.textContent = formatPercent(site.uptime_24h);
 

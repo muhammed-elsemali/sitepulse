@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 EXTRA_FIELDS = (
     "event", "site", "url", "status_code", "duration_ms",
     "method", "path", "client", "error", "owner", "version",
+    "error_kind", "canary", "seconds", "grace_seconds",
 )
 
 

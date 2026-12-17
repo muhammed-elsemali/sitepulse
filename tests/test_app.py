@@ -55,7 +55,7 @@ def _run_check(handler) -> Site:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as fake:
             site = Site(id=1, name="fake", url="https://fake.test")
-            return await check_site(fake, site, timeout=1, slow_threshold=1)
+            return await check_site(fake, site, timeout=1, slow_threshold=1, retry_delay=0)
     return asyncio.run(go())
 
 
