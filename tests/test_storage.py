@@ -1,6 +1,7 @@
 """Tests for the SQLite storage and the /api/status endpoint."""
 
 import asyncio
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -9,7 +10,8 @@ from fastapi.testclient import TestClient
 from app import main
 from app.storage import DELETE_OLD_CHECKS_SQL, Storage, utc_iso
 
-client = TestClient(main.app)
+# Sends the admin token that tests/conftest.py sets
+client = TestClient(main.app, headers={"Authorization": "Bearer " + os.environ["ADMIN_TOKEN"]})
 
 
 def add(name="Example", url="https://example.com") -> int:

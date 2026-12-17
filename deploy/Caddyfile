@@ -1,0 +1,25 @@
+# Caddy configuration for SitePulse in production.
+# The domain comes from the DOMAIN variable (deploy/.env.prod). Caddy gets and
+# renews a free HTTPS certificate for it, and redirects HTTP to HTTPS.
+# With DOMAIN=localhost it uses its own local certificate instead.
+
+{$DOMAIN} {
+	# Compress responses (zstd for new browsers, gzip for the others).
+	# Responses the app already compressed are passed through unchanged.
+	encode zstd gzip
+
+	# Prometheus metrics are for an internal scraper, not for the public
+	@metrics path /metrics
+	respond @metrics 404
+
+	# Caddy adds X-Forwarded-For and X-Forwarded-Proto, which the app trusts
+	# only from Caddy's address (FORWARDED_ALLOW_IPS)
+	reverse_proxy sitepulse:8000
+
+	header -Server
+
+	log {
+		output stdout
+		format json
+	}
+}

@@ -738,6 +738,13 @@ code {
     transform var(--reveal-duration) var(--ease) var(--delay, 0ms);
 }
 .js .reveal.is-visible { opacity: 1; transform: none; }
+/* Delays as classes, not style attributes, so the CSP needs no 'unsafe-inline' */
+.reveal--d60 { --delay: 60ms; }
+.reveal--d80 { --delay: 80ms; }
+.reveal--d120 { --delay: 120ms; }
+.reveal--d160 { --delay: 160ms; }
+.reveal--d200 { --delay: 200ms; }
+.reveal--d240 { --delay: 240ms; }
 
 /* ----------------------------------------------------------- keyframes */
 @keyframes glow-drift {

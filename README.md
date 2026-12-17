@@ -58,16 +58,24 @@ When the monitor itself has no network, sites show as **Unknown** (grey), not do
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/sites` | Add a website: `{"name": "Google", "url": "https://www.google.com"}` |
+| `POST` | `/sites` | Add a website: `{"name": "Google", "url": "https://www.google.com"}`. Needs the admin token |
 | `GET` | `/sites` | List all websites with status, response time and uptime % |
-| `DELETE` | `/sites/{id}` | Stop monitoring a website |
+| `DELETE` | `/sites/{id}` | Stop monitoring a website. Needs the admin token |
 | `GET` | `/health` | Health of SitePulse itself |
 | `GET` | `/metrics` | Prometheus metrics |
 | `GET` | `/` | Landing page (HTML) with a live preview of the monitored sites |
 | `GET` | `/status` | Public status page (HTML): overall state, 90-day uptime bars and response time per site |
 | `GET` | `/api/status` | Overall status, monitor state, and per site: uptime for 24h / 7d / 30d, 90 daily results (with coverage) and the last 60 checks. Computed at most once every `API_CACHE_SECONDS` |
 
-Interactive API docs: <http://localhost:8000/docs>
+Interactive API docs: <http://localhost:8000/docs> (turned off in production).
+
+Adding and deleting sites needs the header `Authorization: Bearer <ADMIN_TOKEN>`:
+
+```bash
+curl -X POST http://localhost:8000/sites \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "Google", "url": "https://www.google.com"}'
+```
 
 ## How the checker stays accurate
 
@@ -127,6 +135,25 @@ The checker never blames a site for a problem with our own network.
   `/static/*` for an hour (`Cache-Control: public, max-age=3600`). They must revalidate
   `/` and `/status` (`no-cache`), and must not store `/api/status` (`no-store`).
 
+## Security
+
+- **Admin token.** `POST /sites` and `DELETE /sites/{id}` need
+  `Authorization: Bearer <ADMIN_TOKEN>`. A wrong or missing token gets 401. If
+  `ADMIN_TOKEN` is not set, both endpoints answer 403 "Write access is disabled".
+  Failed attempts are logged as `auth_failed`, without the token.
+- **Safe targets (no SSRF).** A new site must use http or https, on port 80 or 443. Its host
+  name must resolve only to public addresses: localhost, private, link-local, reserved and
+  multicast addresses (IPv4 and IPv6) are refused with 400. The checker also refuses to
+  follow a redirect to such an address. `ALLOW_PRIVATE_TARGETS=true` turns these checks off;
+  the local `docker-compose.yml` sets it, because `demo-shop` is an internal service.
+  `DEFAULT_SITES` are trusted, but must be http or https. At most `MAX_SITES` sites (409 after that).
+- **Security headers** on every response: a strict `Content-Security-Policy` (only our own
+  files, no inline script or style), `X-Content-Type-Options`, `Referrer-Policy` and
+  `Permissions-Policy`. `Strict-Transport-Security` only when `ENABLE_HSTS=true`.
+- **Production** (`docker-compose.prod.yml`): only the app and Caddy (automatic HTTPS).
+  The app port is not published, `/docs` is off, and proxy headers are trusted only from
+  Caddy. See [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## How to run
 
 **Requirements:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) (8 GB RAM is enough) and Git.
@@ -136,7 +163,7 @@ The checker never blames a site for a problem with our own network.
 git clone https://github.com/muhammed-elsemali/sitepulse.git
 cd sitepulse
 
-# 2. (Optional) set your own Grafana password
+# 2. Create your local settings, then set ADMIN_TOKEN (and the Grafana password) in .env
 cp .env.example .env
 
 # 3. Start everything
@@ -163,7 +190,7 @@ Then open:
 ./scripts/generate_traffic.sh
 ```
 
-The script adds websites, sends normal requests, sends some bad requests (4xx), then makes the demo shop **slow** for one minute and **down** for one minute. Watch the Grafana dashboard: response time goes up, the site turns red, the `SiteDown` alert fires in Prometheus and error logs appear in the logs panel.
+The script reads `ADMIN_TOKEN` from `.env`. It adds websites, sends normal requests, sends some bad requests (4xx), then makes the demo shop **slow** for one minute and **down** for one minute. Watch the Grafana dashboard: response time goes up, the site turns red, the `SiteDown` alert fires in Prometheus and error logs appear in the logs panel.
 
 You can also break the demo shop by hand:
 
@@ -196,6 +223,7 @@ app/                      SitePulse API (FastAPI)
   checker.py              background job that checks every website
   storage.py              SQLite storage: saved sites, check history and daily rollup
   cache.py                short in-memory cache for the /api/status answer
+  security.py             admin token check and safe-target (SSRF) check
   static/                 landing page and status page (plain HTML, CSS and JavaScript,
                           no build step); css/base.css holds the shared design tokens
   metrics.py              Prometheus metrics
@@ -203,7 +231,9 @@ app/                      SitePulse API (FastAPI)
 demo_site/main.py         demo shop that can be made slow or down
 tests/                    automated tests (pytest), each test uses a temporary database
 Dockerfile                container image
-docker-compose.yml        starts the app and all tools
+docker-compose.yml        starts the app and all tools (local)
+docker-compose.prod.yml   production: the app behind Caddy with HTTPS
+deploy/                   Caddyfile and .env.prod.example for production
 .github/workflows/        CI/CD pipeline
 monitoring/               Prometheus config, alert rules, Grafana dashboard
 logging/                  Loki and Alloy configs
@@ -225,8 +255,14 @@ All settings are environment variables (see `docker-compose.yml`):
 | `CANARY_URL` | `https://www.google.com` | Checked when a site cannot be reached. If it fails too, the check is **unknown**, not down. Empty turns it off |
 | `RESUME_GRACE_SECONDS` | `30` | Wait after the host wakes from sleep before the next round |
 | `API_CACHE_SECONDS` | `5` | Reuse one computed `/api/status` answer for this many seconds. `0` turns the cache off |
+| `ADMIN_TOKEN` | – | Needed to add or delete sites. Not set: write access is disabled |
+| `ALLOW_PRIVATE_TARGETS` | `false` | `true` allows sites on private addresses and other ports (local development only) |
+| `MAX_SITES` | `20` | Most sites that can be monitored |
+| `ENABLE_DOCS` | `true` | `false` turns off `/docs`, `/redoc` and `/openapi.json` |
+| `ENABLE_HSTS` | `false` | `true` sends `Strict-Transport-Security` (only behind HTTPS) |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Addresses whose `X-Forwarded-*` headers are trusted (the reverse proxy) |
 
-No passwords or tokens are stored in this repository. The pipeline uses the automatic `GITHUB_TOKEN` secret.
+No passwords or tokens are stored in this repository: `.env` and `deploy/.env.prod` are ignored by git. The pipeline uses the automatic `GITHUB_TOKEN` secret.
 
 ## License
 

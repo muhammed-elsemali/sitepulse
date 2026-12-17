@@ -94,6 +94,25 @@ def classify_error(exc: BaseException) -> str:
     return "connect"
 
 
+class BlockedRedirect(httpx.HTTPError):
+    """A site redirected the checker to an address it may not visit."""
+
+
+def redirect_hook(guard: Callable[[str], None]):
+    """An httpx response hook that runs `guard(url)` on every redirect target
+    before the client follows it. If the guard raises, the check fails with
+    BlockedRedirect, so a public site cannot send the checker to an internal
+    address (SSRF through a redirect)."""
+    async def hook(response: httpx.Response) -> None:
+        if response.has_redirect_location:
+            target = str(response.request.url.join(response.headers["location"]))
+            try:
+                await asyncio.to_thread(guard, target)   # it may resolve a host name
+            except ValueError as exc:
+                raise BlockedRedirect(str(exc)) from None
+    return hook
+
+
 async def attempt(client: httpx.AsyncClient, url: str, timeout: float) -> Attempt:
     """Visit a URL once. Never raises for network problems."""
     start = time.perf_counter()
@@ -226,6 +245,7 @@ async def run_checker(
     retry_delay: float = RETRY_DELAY,
     monitor: MonitorState | None = None,
     client: httpx.AsyncClient | None = None,
+    redirect_guard: Callable[[str], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
     wall_clock: Callable[[], float] = time.time,
     sleep: Sleep = asyncio.sleep,
@@ -236,6 +256,7 @@ async def run_checker(
 
     `on_check` (optional) is called after every check, e.g. to save the result.
     If it fails, the error is logged and the loop keeps running.
+    `redirect_guard` (optional) checks every redirect target before it is followed.
     `clock`, `wall_clock`, `sleep` and `client` can be replaced in tests.
     """
     monitor = monitor if monitor is not None else MonitorState()
@@ -294,5 +315,6 @@ async def run_checker(
     if client is not None:
         await loop(client)
         return
-    async with httpx.AsyncClient(headers={"User-Agent": "SitePulse/1.0"}) as http:
+    hooks = {"response": [redirect_hook(redirect_guard)]} if redirect_guard else {}
+    async with httpx.AsyncClient(headers={"User-Agent": "SitePulse/1.0"}, event_hooks=hooks) as http:
         await loop(http)

@@ -1,9 +1,9 @@
 """SitePulse API.
 
 Endpoints:
-  POST   /sites        add a website to monitor
+  POST   /sites        add a website to monitor            (admin token needed)
   GET    /sites        list all websites and their current status
-  DELETE /sites/{id}   stop monitoring a website
+  DELETE /sites/{id}   stop monitoring a website           (admin token needed)
   GET    /health       health of SitePulse itself
   GET    /metrics      Prometheus metrics
   GET    /api/status   current status, uptime, coverage and history of every site,
@@ -19,6 +19,13 @@ Performance:
   - Responses of 1000 bytes or more are gzip-compressed when the client accepts it.
   - /static/* may be cached by browsers for an hour; "/" and "/status" must be
     revalidated every time (Cache-Control: no-cache), so a new version shows at once.
+
+Security:
+  - POST and DELETE /sites need "Authorization: Bearer <ADMIN_TOKEN>". Without
+    ADMIN_TOKEN, write access is disabled (403).
+  - A new site must resolve to public addresses only, on port 80 or 443 (no SSRF),
+    unless ALLOW_PRIVATE_TARGETS=true. Redirects to internal addresses are blocked too.
+  - Every response has security headers (CSP and others); HSTS when ENABLE_HSTS=true.
 """
 
 import asyncio
@@ -26,18 +33,21 @@ import logging
 import os
 import sqlite3
 import time
+from collections.abc import Mapping
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field, field_validator
+from starlette.datastructures import MutableHeaders
 
-from . import metrics
+from . import metrics, security
 from .cache import ResponseCache
 from .checker import RESUME_FACTOR, MonitorState, Site, run_checker
 from .logging_setup import setup_logging
@@ -62,6 +72,12 @@ RESUME_GRACE = float(os.getenv("RESUME_GRACE_SECONDS", "30"))
 # How long one computed /api/status answer is reused. 0 turns the cache off.
 API_CACHE_SECONDS = float(os.getenv("API_CACHE_SECONDS", "5"))
 RETENTION_INTERVAL = 3600   # delete old checks once per hour
+# Security settings
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()        # empty: write access disabled
+ALLOW_PRIVATE_TARGETS = os.getenv("ALLOW_PRIVATE_TARGETS", "false").lower() == "true"
+MAX_SITES = int(os.getenv("MAX_SITES", "20"))
+ENABLE_DOCS = os.getenv("ENABLE_DOCS", "true").lower() == "true"
+ENABLE_HSTS = os.getenv("ENABLE_HSTS", "false").lower() == "true"
 STATIC_CACHE_CONTROL = "public, max-age=3600"
 PAGE_CACHE_CONTROL = "no-cache"
 API_CACHE_CONTROL = "no-store"
@@ -116,11 +132,18 @@ def load_saved_sites() -> None:
 
 
 def load_default_sites() -> None:
-    """Add the DEFAULT_SITES whose URL is not saved yet."""
+    """Add the DEFAULT_SITES whose URL is not saved yet. They are set by the
+    admin, so they are trusted (no address check), but must be http or https."""
     for item in filter(None, (p.strip() for p in DEFAULT_SITES.split(","))):
         name, _, url = item.partition("=")
         name, url = name.strip(), url.strip()
         if not (name and url) or any(s.url == url for s in sites.values()):
+            continue
+        try:
+            security.check_url_form(url)
+        except security.UnsafeTarget:
+            log.warning("Default site skipped: only http and https URLs are allowed",
+                        extra={"event": "site_rejected", "site": name, "url": url})
             continue
         add_site(name, url)
         log.info("Default site added", extra={"event": "site_added", "site": name, "url": url})
@@ -154,6 +177,12 @@ async def lifespan(app: FastAPI):
         "SitePulse is starting",
         extra={"event": "startup", "owner": OWNER, "version": APP_VERSION},
     )
+    if not ADMIN_TOKEN:
+        log.warning("ADMIN_TOKEN is not set: adding and deleting sites is disabled",
+                    extra={"event": "config_warning"})
+    elif len(ADMIN_TOKEN) < 16:
+        log.warning("ADMIN_TOKEN is short: use at least 32 random characters",
+                    extra={"event": "config_warning"})
     load_saved_sites()
     load_default_sites()
     tasks = [asyncio.create_task(delete_old_checks_hourly())]
@@ -161,7 +190,8 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(
             run_checker(sites, CHECK_INTERVAL, CHECK_TIMEOUT, SLOW_THRESHOLD, save_check,
                         canary_url=CANARY_URL or None, resume_grace=RESUME_GRACE,
-                        monitor=monitor)
+                        monitor=monitor,
+                        redirect_guard=None if ALLOW_PRIVATE_TARGETS else security.check_redirect)
         ))
     yield
     for task in tasks:
@@ -181,7 +211,70 @@ class CachedStaticFiles(StaticFiles):
         return response
 
 
-app = FastAPI(title="SitePulse", version=APP_VERSION, lifespan=lifespan)
+# ---------------------------------------------------------------------------
+# Security headers
+# ---------------------------------------------------------------------------
+# Our pages load only their own files: no inline script or style, no other site.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+    "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+)
+# /docs and /redoc are pages generated by FastAPI: they load Swagger UI and ReDoc
+# from a CDN and start them with an inline script. Only these two pages get this
+# wider policy. In production they are turned off (ENABLE_DOCS=false).
+DOCS_CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; img-src 'self' data: https://fastapi.tiangolo.com https://cdn.redoc.ly; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; worker-src 'self' blob:; "
+    "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+)
+DOCS_PATHS = ("/docs", "/docs/oauth2-redirect", "/redoc")
+
+
+def security_headers(path: str) -> dict[str, str]:
+    headers = {
+        "Content-Security-Policy": DOCS_CONTENT_SECURITY_POLICY if path in DOCS_PATHS
+        else CONTENT_SECURITY_POLICY,
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    }
+    if ENABLE_HSTS:   # only behind HTTPS, so browsers never get stuck on a broken http site
+        headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return headers
+
+
+class SecurityHeadersMiddleware:
+    """Adds the security headers to every HTTP response (a plain ASGI middleware,
+    so it also covers static files, errors and streamed responses)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        extra: Mapping[str, str] = security_headers(scope["path"])
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in extra.items():
+                    headers.setdefault(name, value)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+app = FastAPI(
+    title="SitePulse", version=APP_VERSION, lifespan=lifespan,
+    # ENABLE_DOCS=false turns off /docs, /redoc and /openapi.json (production)
+    docs_url="/docs" if ENABLE_DOCS else None,
+    redoc_url="/redoc" if ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_DOCS else None,
+)
 app.mount("/static", CachedStaticFiles(directory=STATIC_DIR), name="static")
 # Part of Starlette, so no new dependency. Prometheus also accepts gzip for /metrics.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -226,6 +319,32 @@ async def observe_requests(request: Request, call_next):
     return response
 
 
+app.add_middleware(SecurityHeadersMiddleware)   # added last, so it wraps everything
+
+
+# ---------------------------------------------------------------------------
+# Admin token for the write endpoints
+# ---------------------------------------------------------------------------
+bearer = HTTPBearer(auto_error=False, description="The ADMIN_TOKEN of this server")
+
+
+def require_admin(
+    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+) -> None:
+    """POST and DELETE /sites need "Authorization: Bearer <ADMIN_TOKEN>".
+    Every failed attempt is logged, never with the token itself."""
+    fields = {"event": "auth_failed", "method": request.method, "path": request.url.path,
+              "client": request.client.host if request.client else None}
+    if not ADMIN_TOKEN:
+        log.warning("Write attempt while write access is disabled", extra=fields)
+        raise HTTPException(403, "Write access is disabled")
+    if credentials is None or not security.token_matches(credentials.credentials, ADMIN_TOKEN):
+        reason = "missing token" if credentials is None else "wrong token"
+        log.warning(f"Authentication failed: {reason}", extra=fields)
+        raise HTTPException(401, "Invalid or missing admin token",
+                            headers={"WWW-Authenticate": "Bearer"})
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -242,10 +361,19 @@ class SiteIn(BaseModel):
         return value
 
 
-@app.post("/sites", status_code=201)
+@app.post("/sites", status_code=201, dependencies=[Depends(require_admin)])
 def create_site(body: SiteIn):
     if any(s.url == body.url for s in sites.values()):
         raise HTTPException(409, "This URL is already being monitored")
+    if len(sites) >= MAX_SITES:
+        raise HTTPException(409, f"The limit of {MAX_SITES} sites is reached")
+    try:
+        # Resolves the host name: runs in a worker thread, like every sync endpoint
+        security.check_target(body.url, allow_private=ALLOW_PRIVATE_TARGETS)
+    except security.UnsafeTarget as exc:
+        log.warning("Site rejected", extra={"event": "site_rejected", "url": body.url,
+                                            "error": str(exc)})
+        raise HTTPException(400, str(exc)) from None
     try:
         site = add_site(body.name, body.url)
     except sqlite3.IntegrityError:
@@ -260,7 +388,7 @@ def list_sites():
     return [to_json(s) for s in sites.values()]
 
 
-@app.delete("/sites/{site_id}", status_code=204)
+@app.delete("/sites/{site_id}", status_code=204, dependencies=[Depends(require_admin)])
 def delete_site(site_id: int):
     site = sites.pop(site_id, None)
     if site is None:

@@ -14,7 +14,8 @@
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/landing.css">
-  <script>document.documentElement.classList.replace("no-js", "js");</script>
+  <!-- Not deferred: it must run before the first paint (it only swaps one class) -->
+  <script src="/static/js/boot.js"></script>
   <script src="/static/js/landing.js" defer></script>
 </head>
 <body>
@@ -62,12 +63,12 @@
             <span class="live-dot" aria-hidden="true"></span>
             Live monitoring
           </p>
-          <h1 id="hero-title" class="hero__title reveal" style="--delay: 80ms">Know the second your site goes down.</h1>
-          <p class="hero__lead reveal" style="--delay: 160ms">
+          <h1 id="hero-title" class="hero__title reveal reveal--d80">Know the second your site goes down.</h1>
+          <p class="hero__lead reveal reveal--d160">
             SitePulse checks your websites every 10 seconds, tells you if they are up, slow or down,
             and keeps 90 days of history.
           </p>
-          <div class="hero__actions reveal" style="--delay: 240ms">
+          <div class="hero__actions reveal reveal--d240">
             <a class="button button--primary" href="/status">
               View live status
               <svg class="button__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -80,7 +81,7 @@
         </div>
 
         <!-- Live preview: real data from /api/status -->
-        <aside class="preview reveal" style="--delay: 200ms" aria-labelledby="preview-overall">
+        <aside class="preview reveal reveal--d200" aria-labelledby="preview-overall">
           <div class="preview__bar">
             <span class="preview__dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="preview__url" id="preview-url">sitepulse/status</span>
@@ -134,15 +135,15 @@
             <dt>Sites monitored</dt>
             <dd><span class="number__value" data-number="sites">—</span></dd>
           </div>
-          <div class="number reveal" style="--delay: 80ms">
+          <div class="number reveal reveal--d80">
             <dt>Checks recorded</dt>
             <dd><span class="number__value" data-number="checks">—</span></dd>
           </div>
-          <div class="number reveal" style="--delay: 160ms">
+          <div class="number reveal reveal--d160">
             <dt>Average 30-day uptime</dt>
             <dd><span class="number__value" data-number="uptime">—</span></dd>
           </div>
-          <div class="number reveal" style="--delay: 240ms">
+          <div class="number reveal reveal--d240">
             <dt>Check interval</dt>
             <dd><span class="number__value" data-number="interval">Every 10s</span></dd>
           </div>
@@ -166,13 +167,13 @@
             <h3 class="feature__title">Checks every 10 seconds</h3>
             <p class="feature__text">Every site gets a fresh request every 10 seconds, all at the same time, so a problem shows up almost right away.</p>
           </li>
-          <li class="feature reveal" style="--delay: 60ms">
+          <li class="feature reveal reveal--d60">
             <span class="feature__glow" aria-hidden="true"></span>
             <span class="feature__icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/></svg></span>
             <h3 class="feature__title">Up, slow and down detection</h3>
             <p class="feature__text">Each answer is sorted: up, slow when it takes over a second, or down on an error, a timeout or a 4xx/5xx code.</p>
           </li>
-          <li class="feature reveal" style="--delay: 120ms">
+          <li class="feature reveal reveal--d120">
             <span class="feature__glow" aria-hidden="true"></span>
             <span class="feature__icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span>
             <h3 class="feature__title">90 days of history</h3>
@@ -184,13 +185,13 @@
             <h3 class="feature__title">Prometheus and Grafana dashboards</h3>
             <p class="feature__text">A /metrics endpoint for Prometheus, a ready Grafana dashboard, and alert rules for sites that are down or slow.</p>
           </li>
-          <li class="feature reveal" style="--delay: 60ms">
+          <li class="feature reveal reveal--d60">
             <span class="feature__glow" aria-hidden="true"></span>
             <span class="feature__icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M4 6h16M4 12h10M4 18h13"/></svg></span>
             <h3 class="feature__title">Centralized logs with Loki</h3>
             <p class="feature__text">Structured JSON logs are collected into Loki, so you can search them by site, level and event in Grafana.</p>
           </li>
-          <li class="feature reveal" style="--delay: 120ms">
+          <li class="feature reveal reveal--d120">
             <span class="feature__glow" aria-hidden="true"></span>
             <span class="feature__icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></span>
             <h3 class="feature__title">Docker and CI/CD ready</h3>
@@ -235,7 +236,7 @@
     <section class="section section--tight" aria-labelledby="stack-title">
       <div class="container container--wide">
         <h2 id="stack-title" class="stack__title reveal">Built with</h2>
-        <ul class="stack reveal" style="--delay: 80ms">
+        <ul class="stack reveal reveal--d80">
           <li>Python</li>
           <li>FastAPI</li>
           <li>SQLite</li>

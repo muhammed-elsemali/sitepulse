@@ -22,6 +22,11 @@ services:
       RESUME_GRACE_SECONDS: ${RESUME_GRACE_SECONDS:-30}
       # Reuse one computed /api/status answer for this many seconds (0 = off)
       API_CACHE_SECONDS: ${API_CACHE_SECONDS:-5}
+      # Needed to add or delete sites. Read from your local .env file (never committed).
+      # Not set: adding and deleting sites is disabled.
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      # demo-shop is an internal service, so private addresses are allowed here (local only)
+      ALLOW_PRIVATE_TARGETS: "true"
     volumes:
       - sitepulse-data:/app/data     # sites and check history survive restarts
     depends_on:

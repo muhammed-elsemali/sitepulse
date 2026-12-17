@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 from app.checker import Site, check_site
 from app.main import app
 
-client = TestClient(app)
+# Sends the admin token that tests/conftest.py sets
+client = TestClient(app, headers={"Authorization": "Bearer " + os.environ["ADMIN_TOKEN"]})
 
 
 def test_health_returns_ok():

@@ -1,0 +1,63 @@
+# Production: only the app and Caddy (reverse proxy with automatic HTTPS).
+# The app's port is not published: the internet reaches it only through Caddy.
+#
+# Start (see docs/DEPLOY.md):
+#   docker compose --env-file deploy/.env.prod -f docker-compose.prod.yml up -d --build
+name: sitepulse-prod
+
+services:
+  sitepulse:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-1.0.0}
+    image: sitepulse:prod
+    restart: always
+    environment:
+      SITEPULSE_DB_PATH: /app/data/sitepulse.db
+      CHECK_INTERVAL_SECONDS: ${CHECK_INTERVAL_SECONDS:-10}
+      DEFAULT_SITES: ${DEFAULT_SITES:-}
+      CANARY_URL: ${CANARY_URL:-https://www.google.com}
+      # Required: the stack does not start without it
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?Set ADMIN_TOKEN in deploy/.env.prod}
+      MAX_SITES: ${MAX_SITES:-20}
+      ENABLE_DOCS: "false"             # no /docs, /redoc or /openapi.json in public
+      ENABLE_HSTS: "true"              # Caddy always serves HTTPS
+      ALLOW_PRIVATE_TARGETS: "false"   # never monitor internal addresses
+      # Trust X-Forwarded-For and X-Forwarded-Proto only from Caddy (fixed address below)
+      FORWARDED_ALLOW_IPS: 172.31.250.10
+    volumes:
+      - sitepulse-data:/app/data       # sites and check history
+    networks:
+      - web
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: always
+    ports:
+      - "80:80"          # HTTP: only redirects to HTTPS (and certificate checks)
+      - "443:443"        # HTTPS
+      - "443:443/udp"    # HTTP/3
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in deploy/.env.prod}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data               # certificates and keys: keep this volume
+      - caddy-config:/config
+    depends_on:
+      sitepulse:
+        condition: service_healthy
+    networks:
+      web:
+        ipv4_address: 172.31.250.10
+
+networks:
+  web:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+
+volumes:
+  sitepulse-data:
+  caddy-data:
+  caddy-config:

@@ -1,6 +1,7 @@
 """Tests for the performance work: daily rollup, indexes, connections,
 the /api/status cache, gzip and Cache-Control headers."""
 
+import os
 import random
 import sqlite3
 import threading
@@ -15,7 +16,8 @@ from app import main
 from app.cache import ResponseCache
 from app.storage import Storage, utc_iso
 
-client = TestClient(main.app)
+# Sends the admin token that tests/conftest.py sets
+client = TestClient(main.app, headers={"Authorization": "Bearer " + os.environ["ADMIN_TOKEN"]})
 
 STATUS_COLUMNS = ("up", "slow", "down", "unknown")
 
