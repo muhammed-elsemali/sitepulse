@@ -1,269 +1,307 @@
 # SitePulse
 
+Website uptime monitor that checks your sites every 10 seconds and never blames a site for its own network problems.
+
 [![CI/CD](https://github.com/muhammed-elsemali/sitepulse/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/muhammed-elsemali/sitepulse/actions/workflows/ci-cd.yml)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/release/python-3120/)
+[![License: MIT](https://img.shields.io/github/license/muhammed-elsemali/sitepulse)](LICENSE)
 
-**SitePulse is a small website uptime monitor.** You give it a list of websites; it visits each one every few seconds and records whether the site is **up**, **slow** or **down**, and how long it took to answer.
+![The status page: all sites are up, one site goes down, then it comes back](docs/media/status-demo.gif)
 
-The project shows the full path **from code to production**: the application is packaged with Docker, built and tested automatically with GitHub Actions, and observed with Prometheus, Grafana and Loki.
+## Why SitePulse
 
-> ESOF401 Software Deployment and Maintenance – Final Project
-> Muhammed El Semali – 20222022635 – Nişantaşı University
+- **No false alarms.** When the monitor itself has no network, a check is stored as
+  *unknown*, not *down*, and it does not lower anyone's uptime.
+- **Fast at any size.** The status API answers in about 4 ms with 90 days of history
+  (1.55 million checks). Before the optimizations, it took almost one second.
+- **Production ready.** It includes HTTPS through Caddy, an admin token, SSRF protection,
+  strict security headers, a CI/CD pipeline and 148 automated tests.
+- **Small and readable.** The backend is plain Python (FastAPI and SQLite). The frontend is
+  plain HTML, CSS and JavaScript, with no build step.
+
+## Features
+
+- Checks every site every 10 seconds, at the same time, and sorts each answer into
+  **up**, **slow** (slower than 1 s) or **down**.
+- **Public status page** (`/status`) with:
+  - the overall state;
+  - uptime for 24 hours, 7 days and 30 days;
+  - one bar per day for 90 days, striped when the day was barely monitored;
+  - a response-time chart.
+- **Landing page** (`/`) with a live preview of the monitored sites.
+- **90 days of history** in SQLite, with a daily rollup table so reads stay fast.
+- **Prometheus metrics** at `/metrics`, a ready **Grafana** dashboard and 4 alert rules
+  (`SiteDown`, `SiteSlow`, `SitePulseDown`, `HighApiErrorRate`).
+- **Structured JSON logs**, collected by Alloy into **Loki** and searchable in Grafana.
+- **Docker Compose** starts everything with one command. A separate production compose
+  file runs the app behind Caddy with automatic HTTPS.
+- **GitHub Actions** pipeline: lint, test, build the image, smoke test it, scan it for
+  vulnerabilities and push it to the GitHub Container Registry.
+
+![The landing page: the hero, then scrolling to the features](docs/media/landing-demo.gif)
+
+<details>
+<summary>More screenshots</summary>
+
+| Status page, desktop | Status page, mobile |
+|---|---|
+| ![Status page on desktop](docs/media/status-desktop.png) | ![Status page on mobile](docs/media/status-mobile.png) |
+
+| Landing page, desktop | Landing page, mobile |
+|---|---|
+| ![Landing page on desktop](docs/media/landing-desktop.png) | ![Landing page on mobile](docs/media/landing-mobile.png) |
+
+When the monitor itself has no network, the sites show as **Unknown** (grey), not down:
+
+![Status page while the monitor is offline](docs/media/status-offline.png)
+
+</details>
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    dev[Developer] -- git push --> gh[GitHub repository]
-    gh -- triggers --> ci[GitHub Actions<br/>build → test → package]
-    ci -- pushes image --> ghcr[GitHub Container Registry]
+    browser["Browser"] -->|HTTPS| caddy["Caddy<br/>reverse proxy, HTTPS<br/>(production)"]
+    caddy --> app["FastAPI app<br/>API, pages, /metrics"]
+    app --> db[("SQLite<br/>sites, checks,<br/>daily rollup")]
 
-    subgraph compose[docker compose]
-        app[SitePulse API<br/>:8000]
-        shop[Demo shop<br/>:9000]
-        prom[Prometheus<br/>:9090]
-        graf[Grafana<br/>:3000]
-        loki[Loki<br/>:3100]
-        alloy[Alloy<br/>log collector]
+    subgraph checker["Checker loop (inside the app)"]
+        loop["Every 10 s:<br/>check all sites"]
     end
+    app --- loop
+    loop -->|HTTP GET| sites["Monitored websites"]
+    loop -->|only when a site fails| canary["Canary URL"]
+    loop -->|save each result| db
 
-    app -- checks every 10s --> shop
-    app -- checks --> web[Real websites]
-    prom -- scrapes /metrics --> app
-    alloy -- reads container logs --> app
-    alloy -- pushes logs --> loki
-    graf -- queries metrics --> prom
-    graf -- queries logs --> loki
+    prom["Prometheus"] -->|scrapes /metrics| app
+    grafana["Grafana"] -->|metrics| prom
+    grafana -->|logs| loki["Loki"]
+    alloy["Alloy"] -->|reads| logs["Container logs"]
+    alloy -->|pushes| loki
 ```
 
-## Screenshots
+Locally, `docker-compose.yml` runs the app, a demo shop to break on purpose, Prometheus,
+Grafana, Loki and Alloy. In production, `docker-compose.prod.yml` runs only the app and Caddy.
 
-![Landing page](docs/screenshots/landing-desktop.png)
+## How a check works
 
-![Status page on desktop](docs/screenshots/status-desktop.png)
-
-When the monitor itself has no network, sites show as **Unknown** (grey), not down:
-
-![Status page while the monitor is offline](docs/screenshots/status-offline.png)
-
-## Tools used
-
-| Phase | Tool | What it does here |
-|---|---|---|
-| Packaging | **Docker + Docker Compose** | `Dockerfile` builds the image, `docker-compose.yml` starts all 6 services |
-| Deployment (CI/CD) | **GitHub Actions** | `build → test → package` pipeline, image pushed to `ghcr.io` |
-| Monitoring | **Prometheus + Grafana** | metrics from `/metrics`, a dashboard and 4 alert rules |
-| Logging (bonus) | **Grafana Loki + Alloy** | JSON logs collected from the containers, searchable by level in Grafana |
-
-## API
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/sites` | Add a website: `{"name": "Google", "url": "https://www.google.com"}`. Needs the admin token |
-| `GET` | `/sites` | List all websites with status, response time and uptime % |
-| `DELETE` | `/sites/{id}` | Stop monitoring a website. Needs the admin token |
-| `GET` | `/health` | Health of SitePulse itself |
-| `GET` | `/metrics` | Prometheus metrics |
-| `GET` | `/` | Landing page (HTML) with a live preview of the monitored sites |
-| `GET` | `/status` | Public status page (HTML): overall state, 90-day uptime bars and response time per site |
-| `GET` | `/api/status` | Overall status, monitor state, and per site: uptime for 24h / 7d / 30d, 90 daily results (with coverage) and the last 60 checks. Computed at most once every `API_CACHE_SECONDS` |
-
-Interactive API docs: <http://localhost:8000/docs> (turned off in production).
-
-Adding and deleting sites needs the header `Authorization: Bearer <ADMIN_TOKEN>`:
-
-```bash
-curl -X POST http://localhost:8000/sites \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
-  -d '{"name": "Google", "url": "https://www.google.com"}'
+```mermaid
+flowchart TD
+    start["Round starts<br/>(fixed clock, every 10 s)"] --> get["GET the site"]
+    get -->|answer below 400| ok["up, or slow if it took over 1 s"]
+    get -->|fails| retry["Wait 2 s and try once more"]
+    retry -->|answer below 400| ok
+    retry -->|HTTP 4xx or 5xx| down["down"]
+    retry -->|DNS, connect or timeout error| canary{"Does the canary URL<br/>answer?"}
+    canary -->|yes: our network works| down
+    canary -->|no: our network is down| unknown["unknown<br/>(not counted in uptime)"]
 ```
 
-## How the checker stays accurate
+1. **Retry.** A failed check is tried once more after 2 seconds. Each site retries on its
+   own, so the other sites are not delayed.
+2. **Error kind.** Every failure is stored as `dns`, `connect`, `timeout` or `http`.
+3. **Canary.** A network error might be our own problem. So the checker asks one known URL,
+   at most once per round. If that fails too, the result is **unknown**.
+4. **Sleep detection.** If much more time passed than planned (for example, a laptop woke
+   up), the checker logs `monitor_resumed` and waits 30 seconds for Wi-Fi and DNS to come back.
+5. **Coverage.** Each day records how much of it was really monitored, so a night with the
+   laptop asleep does not look like a perfect day.
 
-The checker never blames a site for a problem with our own network.
+## Engineering highlights
 
-- **Retry.** When a check fails, the checker waits 2 seconds and tries once more.
-  Only a second failure counts. Each site retries on its own, so the others are not delayed.
-- **Error kind.** Every stored check has an `error_kind`:
-  - `dns`: the name could not be resolved.
-  - `connect`: no connection could be made.
-  - `timeout`: there was no answer in time.
-  - `http`: the site answered 4xx or 5xx.
-  - empty: the check worked.
-- **Canary.** A site that failed with `dns`, `connect` or `timeout` might be fine, and the
-  problem might be on our side. So the checker visits `CANARY_URL` once per round; all
-  sites share that one answer.
-  - If the canary also fails, the check is stored as **unknown**, not down, and a
-    `monitor_offline` warning is logged.
-  - An `http` error is always **down**, because the site answered.
-- **Unknown is not counted.** Uptime is `(up + slow) / (up + slow + down)`. An unknown
-  check does not change uptime, the failure count, or the Prometheus `sitepulse_site_up` gauge.
-  The overall status ignores unknown sites; if every site is unknown, the overall status is `unknown`.
-- **Sleep detection.** Rounds run on a fixed clock. If much more time passed than planned
-  (more than 3 × the interval, for example when a laptop wakes up), the checker logs
-  `monitor_resumed`. It then waits `RESUME_GRACE_SECONDS` before the next round, so
-  Wi-Fi and DNS can come back first.
-- **Coverage.** Each day in `/api/status` has `coverage`: the share of rounds that gave a known
-  result (for today, only the time that has passed). On the status page, a day bar is
-  striped when less than half of the day was monitored. `monitor.status` is `offline`
-  when the last round with a working network is older than 3 × the interval. The page
-  then shows "The monitor is offline. Results may be old."
+The numbers below come from the
+[investigation and performance audit](docs/audit-2026-12-17.md). It measured a 90-day
+database with 1.55 million checks, the size it reaches with 2 sites at a 10-second interval.
 
-## Performance
+| | Before | After |
+|---|---:|---:|
+| `/api/status` p95, one request at a time | 992 ms | **4 ms** |
+| Load test: 200 requests, 20 at a time | 6.2 requests/s | **1 170 requests/s** |
+| Startup: loading the last state of every site | 400 ms | **0.2 ms** |
+| Lighthouse Performance, `/status` (mobile) | 82 | **100** |
+| Lighthouse Performance, `/` (mobile) | 100 | **100** |
+| Cumulative Layout Shift, `/status` | 0.365 | **0** |
+| Data sent for `/status` | 64 KiB | **16 KiB** |
 
-`/api/status` stays fast however long the history is. Measured on a 90-day database
-(1.55 million checks), it answers in about 3 ms (it took about 1 s before).
+How:
+- A daily rollup table and a covering index.
+- A 5-second response cache, in which one request computes and the others wait for it.
+- One SQLite connection per thread.
+- gzip compression and cache headers.
+- A skeleton that has the same size as the real content.
 
-- **Daily rollup.** The table `daily_stats` has one row per site and UTC day, with the number
-  of `up`, `slow`, `down` and `unknown` checks. Each new check updates it in the same
-  transaction, so the two tables always agree. An older database gets the table on the
-  first start, built once from the existing checks.
-- **Uptime windows:**
-  - `uptime_24h` is exact: it is computed from the raw checks of the last 24 hours.
-  - `uptime_7d` and `uptime_30d` come from `daily_stats`. They cover the last 7 and 30
-    **UTC days, today included**. So "7 days" means today so far plus the 6 days before it.
-  - The 90 daily bars, their coverage and the totals loaded on startup also come
-    from `daily_stats`, so they read at most 90 rows per site.
-- **Covering index.** `checks(site_id, checked_at, status)` serves every query on `checks`
-  without reading the table rows. Old checks and old `daily_stats` rows are deleted per site,
-  through an index (no full table scan).
-- **Response cache.** The `/api/status` answer is computed at most once every
-  `API_CACHE_SECONDS` (default 5) and shared by every open page. When many requests arrive
-  at once, one computes and the others wait for its result. Adding or deleting a site
-  clears the cache.
-- **One database connection per thread**, reused, instead of a new one for each query.
-- **HTTP:** responses of 1000 bytes or more are gzip-compressed. Browsers may keep
-  `/static/*` for an hour (`Cache-Control: public, max-age=3600`). They must revalidate
-  `/` and `/status` (`no-cache`), and must not store `/api/status` (`no-store`).
+The audit also found that 80 % of the "down" results for one site came in the first
+minute after the laptop woke from sleep. That finding led to the canary and to the
+*unknown* status.
 
-## Security
+Accessibility, Best Practices and SEO score 100 on both pages. **148 automated tests**
+run on every push.
 
-- **Admin token.** `POST /sites` and `DELETE /sites/{id}` need
-  `Authorization: Bearer <ADMIN_TOKEN>`. A wrong or missing token gets 401. If
-  `ADMIN_TOKEN` is not set, both endpoints answer 403 "Write access is disabled".
-  Failed attempts are logged as `auth_failed`, without the token.
-- **Safe targets (no SSRF).** A new site must use http or https, on port 80 or 443. Its host
-  name must resolve only to public addresses: localhost, private, link-local, reserved and
-  multicast addresses (IPv4 and IPv6) are refused with 400. The checker also refuses to
-  follow a redirect to such an address. `ALLOW_PRIVATE_TARGETS=true` turns these checks off;
-  the local `docker-compose.yml` sets it, because `demo-shop` is an internal service.
-  `DEFAULT_SITES` are trusted, but must be http or https. At most `MAX_SITES` sites (409 after that).
-- **Security headers** on every response: a strict `Content-Security-Policy` (only our own
-  files, no inline script or style), `X-Content-Type-Options`, `Referrer-Policy` and
-  `Permissions-Policy`. `Strict-Transport-Security` only when `ENABLE_HSTS=true`.
-- **Production** (`docker-compose.prod.yml`): only the app and Caddy (automatic HTTPS).
-  The app port is not published, `/docs` is off, and proxy headers are trusted only from
-  Caddy. See [docs/DEPLOY.md](docs/DEPLOY.md).
+## Quick start
 
-## How to run
-
-**Requirements:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) (8 GB RAM is enough) and Git.
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and Git.
 
 ```bash
-# 1. Get the code
 git clone https://github.com/muhammed-elsemali/sitepulse.git
 cd sitepulse
-
-# 2. Create your local settings, then set ADMIN_TOKEN (and the Grafana password) in .env
 cp .env.example .env
-
-# 3. Start everything
 docker compose up -d --build
-
-# 4. Check that all 6 containers are running
-docker compose ps
 ```
 
 Then open:
 
-| Service | URL | Login |
+| What | URL | Login |
 |---|---|---|
 | Landing page | <http://localhost:8000/> | – |
-| SitePulse API | <http://localhost:8000/docs> | – |
 | Status page | <http://localhost:8000/status> | – |
-| Grafana dashboard | <http://localhost:3000> | `admin` / `admin` (or the values in `.env`) |
-| Prometheus | <http://localhost:9090> (alerts: <http://localhost:9090/alerts>) | – |
-| Demo shop | <http://localhost:9000> | – |
+| API docs | <http://localhost:8000/docs> | – |
+| Grafana | <http://localhost:3000> | `admin` / `admin` (or the values in `.env`) |
+| Prometheus | <http://localhost:9090> | – |
 
-### Generate traffic (normal requests and errors)
+To add or delete sites, set `ADMIN_TOKEN` in `.env` (for example, the output of
+`openssl rand -hex 32`), then run `docker compose up -d` again.
 
-```bash
-./scripts/generate_traffic.sh
-```
-
-The script reads `ADMIN_TOKEN` from `.env`. It adds websites, sends normal requests, sends some bad requests (4xx), then makes the demo shop **slow** for one minute and **down** for one minute. Watch the Grafana dashboard: response time goes up, the site turns red, the `SiteDown` alert fires in Prometheus and error logs appear in the logs panel.
-
-You can also break the demo shop by hand:
+**Try it:** break the demo shop and watch the status page turn red:
 
 ```bash
+curl -X POST http://localhost:9000/chaos/down   # the demo shop answers HTTP 503
 curl -X POST http://localhost:9000/chaos/slow   # answers take 3 seconds
-curl -X POST http://localhost:9000/chaos/down   # answers are HTTP 503
 curl -X POST http://localhost:9000/chaos/ok     # back to normal
 ```
 
-### Stop
+`./scripts/generate_traffic.sh` sends normal and bad requests and breaks the demo shop
+for a while, so the dashboards and alerts have data.
+
+`docker compose down` stops everything. `docker compose down -v` also deletes the stored
+data.
+
+## API
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/` | – | Landing page (HTML) |
+| `GET` | `/status` | – | Public status page (HTML) |
+| `GET` | `/api/status` | – | Overall state, monitor state, and per site: uptime for 24 h / 7 d / 30 d, 90 daily results with coverage, and the last 60 checks |
+| `GET` | `/sites` | – | All sites with their current status |
+| `POST` | `/sites` | Admin token | Add a site: `{"name": "Example", "url": "https://example.com"}` |
+| `DELETE` | `/sites/{id}` | Admin token | Stop monitoring a site |
+| `GET` | `/health` | – | Health of SitePulse itself |
+| `GET` | `/metrics` | – | Prometheus metrics |
+| `GET` | `/docs` | – | Interactive API docs (off in production) |
+
+The admin token is sent as a header:
 
 ```bash
-docker compose down        # stop
-docker compose down -v     # stop and delete stored metrics, logs and check history
-```
-
-## Run the tests without Docker
-
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
-pytest -v
-```
-
-## Project structure
-
-```
-app/                      SitePulse API (FastAPI)
-  main.py                 endpoints, request metrics and request logs
-  checker.py              background job that checks every website
-  storage.py              SQLite storage: saved sites, check history and daily rollup
-  cache.py                short in-memory cache for the /api/status answer
-  security.py             admin token check and safe-target (SSRF) check
-  static/                 landing page and status page (plain HTML, CSS and JavaScript,
-                          no build step); css/base.css holds the shared design tokens
-  metrics.py              Prometheus metrics
-  logging_setup.py        JSON log format
-demo_site/main.py         demo shop that can be made slow or down
-tests/                    automated tests (pytest), each test uses a temporary database
-Dockerfile                container image
-docker-compose.yml        starts the app and all tools (local)
-docker-compose.prod.yml   production: the app behind Caddy with HTTPS
-deploy/                   Caddyfile and .env.prod.example for production
-.github/workflows/        CI/CD pipeline
-monitoring/               Prometheus config, alert rules, Grafana dashboard
-logging/                  Loki and Alloy configs
-scripts/                  traffic generator
+curl -X POST http://localhost:8000/sites \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Example", "url": "https://example.com"}'
 ```
 
 ## Configuration
 
-All settings are environment variables (see `docker-compose.yml`):
+All settings are environment variables. `docker-compose.yml` sets the local values.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CHECK_INTERVAL_SECONDS` | `15` | Time between two rounds of checks |
+| `CHECK_INTERVAL_SECONDS` | `15` (`10` in compose) | Time between two rounds of checks |
 | `CHECK_TIMEOUT_SECONDS` | `5` | A site that does not answer in this time (twice) fails the check |
 | `SLOW_THRESHOLD_SECONDS` | `1.0` | A site slower than this is **slow** |
 | `DEFAULT_SITES` | – | Sites to monitor on start: `name=url,name=url` |
-| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
-| `SITEPULSE_DB_PATH` | `data/sitepulse.db` | SQLite file with the sites and their check history (kept 90 days) |
-| `CANARY_URL` | `https://www.google.com` | Checked when a site cannot be reached. If it fails too, the check is **unknown**, not down. Empty turns it off |
+| `CANARY_URL` | `https://www.google.com` | Asked when a site cannot be reached. If it fails too, the check is **unknown**. Empty turns it off |
 | `RESUME_GRACE_SECONDS` | `30` | Wait after the host wakes from sleep before the next round |
-| `API_CACHE_SECONDS` | `5` | Reuse one computed `/api/status` answer for this many seconds. `0` turns the cache off |
+| `CHECKER_ENABLED` | `true` | `false` turns the background checker off (used by the tests) |
+| `SITEPULSE_DB_PATH` | `data/sitepulse.db` | SQLite file with the sites and 90 days of checks |
+| `API_CACHE_SECONDS` | `5` | Reuse one computed `/api/status` answer for this long. `0` turns the cache off |
 | `ADMIN_TOKEN` | – | Needed to add or delete sites. Not set: write access is disabled |
-| `ALLOW_PRIVATE_TARGETS` | `false` | `true` allows sites on private addresses and other ports (local development only) |
+| `ALLOW_PRIVATE_TARGETS` | `false` | `true` allows private addresses and other ports (local development only) |
 | `MAX_SITES` | `20` | Most sites that can be monitored |
 | `ENABLE_DOCS` | `true` | `false` turns off `/docs`, `/redoc` and `/openapi.json` |
 | `ENABLE_HSTS` | `false` | `true` sends `Strict-Transport-Security` (only behind HTTPS) |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Addresses whose `X-Forwarded-*` headers are trusted (the reverse proxy) |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `APP_VERSION` | `1.0.0` | Version shown by `/health` and the pages (set by the image build) |
+| `APP_OWNER` | the author | Name written in the startup log |
 
-No passwords or tokens are stored in this repository: `.env` and `deploy/.env.prod` are ignored by git. The pipeline uses the automatic `GITHUB_TOKEN` secret.
+Docker Compose also reads `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` from `.env`.
+Production also needs `DOMAIN` (see [docs/DEPLOY.md](docs/DEPLOY.md)).
+
+## Security
+
+- **Admin token.** Adding and deleting sites needs `Authorization: Bearer <ADMIN_TOKEN>`.
+  The token is compared in constant time, and failed attempts are logged without it.
+  Without `ADMIN_TOKEN`, write access is off.
+- **SSRF protection.** A new site must use http or https, on port 80 or 443. Its name must
+  resolve only to public addresses: localhost, private, link-local, reserved and
+  multicast addresses (IPv4 and IPv6) are refused.
+- **Redirect guard.** The checker does not follow a redirect to an internal address.
+- **Security headers.** A strict Content Security Policy (no inline scripts or styles),
+  `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, and HSTS in production.
+- **Production setup.** Only Caddy is open to the internet, with HTTPS. The API docs are
+  off, and proxy headers are trusted only from Caddy. The container runs as a normal user,
+  not root.
+
+How to deploy on a server: [docs/DEPLOY.md](docs/DEPLOY.md).
+
+## Project structure
+
+```
+app/                     the FastAPI application
+  main.py                endpoints, settings, middleware
+  checker.py             the check loop: retry, canary, sleep detection
+  storage.py             SQLite: sites, checks and the daily rollup
+  security.py            admin token and SSRF checks
+  static/                landing page and status page (HTML, CSS, JavaScript)
+tests/                   pytest tests
+demo_site/               a demo shop that can be made slow or down
+monitoring/              Prometheus config, alert rules, Grafana dashboard
+logging/                 Loki and Alloy configs
+deploy/                  Caddyfile and production settings example
+docs/                    audit, deployment guide, screenshots and GIFs
+docker-compose.yml       local stack (app and all tools)
+docker-compose.prod.yml  production stack (app and Caddy)
+```
+
+## Testing
+
+There are **148 tests**. They use temporary databases, a fake DNS and fake web servers,
+so they never touch the real network or your data.
+
+```bash
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+ruff check .
+pytest -v
+```
+
+No Python 3.12 on your computer? Run them in a container:
+
+```bash
+docker run --rm -v "$PWD":/src -w /src python:3.12-slim sh -c "pip install -q -r requirements-dev.txt && ruff check . && pytest -q -p no:cacheprovider"
+```
+
+The [GitHub Actions pipeline](.github/workflows/ci-cd.yml) runs on every push and pull request:
+
+1. **build:** `ruff` (lint) and a compile check.
+2. **test:** `pytest`. The report is kept as an artifact.
+3. **package** (on `main` and version tags only):
+   - builds the Docker image;
+   - starts it and calls `/health` (smoke test);
+   - scans it with Grype;
+   - pushes it to the GitHub Container Registry.
+
+The changes of each version are in the [changelog](CHANGELOG.md).
+
+## Background
+
+SitePulse was first built as the final project for the ESOF401 Software Deployment and
+Maintenance course at Nişantaşı University. It was then extended with the accuracy,
+performance and security work described above.
+
+## Author
+
+**Muhammed El Semali**: [GitHub](https://github.com/muhammed-elsemali)
 
 ## License
 
-MIT
+[MIT](LICENSE)
