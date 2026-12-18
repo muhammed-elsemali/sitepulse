@@ -86,13 +86,13 @@ Grafana, Loki and Alloy. In production, `docker-compose.prod.yml` runs only the 
 ## How a check works
 
 ```mermaid
-flowchart TD
-    start["Round starts<br/>(fixed clock, every 10 s)"] --> get["GET the site"]
-    get -->|answer below 400| ok["up, or slow if it took over 1 s"]
-    get -->|fails| retry["Wait 2 s and try once more"]
+flowchart LR
+    start["Round starts<br/>(fixed clock,<br/>every 10 s)"] --> get["GET the site"]
+    get -->|answer below 400| ok["up<br/>(slow if over 1 s)"]
+    get -->|fails| retry["Wait 2 s,<br/>try once more"]
     retry -->|answer below 400| ok
     retry -->|HTTP 4xx or 5xx| down["down"]
-    retry -->|DNS, connect or timeout error| canary{"Does the canary URL<br/>answer?"}
+    retry -->|DNS, connect<br/>or timeout error| canary{"Does the<br/>canary URL<br/>answer?"}
     canary -->|yes: our network works| down
     canary -->|no: our network is down| unknown["unknown<br/>(not counted in uptime)"]
 ```
