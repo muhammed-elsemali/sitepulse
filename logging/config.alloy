@@ -1,0 +1,56 @@
+// Grafana Alloy: reads the logs of our Docker containers and sends them to Loki
+
+// 1) Find all running Docker containers
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+// 2) Keep only our two services and add a "service" label
+discovery.relabel "sitepulse" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "sitepulse|demo-shop"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+// 3) Read the logs of those containers
+loki.source.docker "app_logs" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.sitepulse.output
+  forward_to = [loki.process.parse_json.receiver]
+}
+
+// 4) Our logs are JSON: copy "level" and "event" into Loki labels
+//    so we can filter by log level in Grafana
+loki.process "parse_json" {
+  stage.json {
+    expressions = {
+      level = "level",
+      event = "event",
+    }
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+      event = "",
+    }
+  }
+
+  forward_to = [loki.write.local_loki.receiver]
+}
+
+// 5) Send everything to Loki
+loki.write "local_loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

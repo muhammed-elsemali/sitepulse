@@ -1,0 +1,8 @@
+# Grafana loads every dashboard JSON file from this folder on start
+apiVersion: 1
+providers:
+  - name: SitePulse
+    folder: SitePulse
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards
